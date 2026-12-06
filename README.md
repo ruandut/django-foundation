@@ -15,7 +15,7 @@ Postgres, with no Redis.
 ## Installing
 
 ```bash
-uv add "django-foundation @ https://github.com/ruandut/django-foundation/archive/refs/tags/v0.3.1.tar.gz"
+uv add "django-foundation @ https://github.com/ruandut/django-foundation/archive/refs/tags/v0.4.0.tar.gz"
 ```
 
 Releases are listed on the repository's Releases page. A release tarball needs no `git` in the
@@ -249,7 +249,7 @@ first by pinning it. Never move or delete a published `v*` tag: projects pin the
 
 ## Release notes
 
-### Unreleased
+### 0.4.0
 
 Secure by default ([spec 0017](specs/0017-secure-by-default.md)); a minor version.
 
