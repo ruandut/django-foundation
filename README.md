@@ -31,6 +31,7 @@ import environ
 from foundation import settings as foundation
 
 env = environ.Env()
+DEBUG = env.bool("DEBUG", default=False)  # off unless asked: debug loosens security
 
 INSTALLED_APPS = [
     ...,
@@ -61,9 +62,10 @@ REST_FRAMEWORK = {
     **foundation.rest_framework(env, debug=DEBUG),
 }
 
+# debug: secure cookies and HSTS are on unless DEBUG is (see "Security headers" below).
 # secret_key: derive the captcha's key from it when ALTCHA_HMAC_KEY isn't set. Leave it out to
 # make ALTCHA_HMAC_KEY required.
-globals().update(foundation.security(env, secret_key=SECRET_KEY))
+globals().update(foundation.security(env, debug=DEBUG, secret_key=SECRET_KEY))
 globals().update(foundation.backups(env, media_root=MEDIA_ROOT, name="my-app"))
 globals().update(foundation.mfa(env, issuer="My App"))  # shown in authenticator apps
 HATCHET_WORKER_NAME = "my-app-worker"
@@ -93,6 +95,35 @@ urlpatterns = [
 Other views worth protecting take the `CaptchaProtected` mixin
 (`foundation.security.views`), or call `foundation.security.captcha.verify(request)` and list
 `with_defaults(AuthThrottle)` as their throttles.
+
+### Security headers
+
+Every page gets a Content Security Policy, Permissions-Policy, `X-Frame-Options: DENY`,
+`X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` and
+`Cross-Origin-Opener-Policy: same-origin`, in debug too, so a policy violation shows up before
+production. They come from Django's `SecurityMiddleware` and `foundation.SECURITY_MIDDLEWARE`
+(which includes Django's `XFrameOptionsMiddleware`; listing that as well does no harm).
+
+Unless `DEBUG` is on, the session and CSRF cookies are also https-only and browsers get
+`Strict-Transport-Security: max-age=31536000; includeSubDomains`. `HTTPS` overrides that either
+way: `HTTPS=false` for a site served over plain http in production (sign-in breaks over http
+otherwise: the browser drops https-only cookies), `HTTPS=true` to try it in debug. With
+`includeSubDomains` every subdomain must be served over https too; a project that can't promise
+that sets `SECURE_HSTS_INCLUDE_SUBDOMAINS = False` afterwards. Preloading is left
+to the project (`SECURE_HSTS_PRELOAD = True`), and so is redirecting http to https: that's the
+proxy's job, since healthchecks and internal calls use plain http.
+
+Behind a proxy that ends TLS, set `NUM_PROXIES`: only then is its `X-Forwarded-Proto` trusted,
+and without it Django sees every request as http and sends no HSTS.
+
+`manage.py check` reports what's missing:
+
+| Check | Means |
+|---|---|
+| `foundation.E004` | `foundation.security(...)`'s settings aren't applied |
+| `foundation.E005` | `SecurityMiddleware` or an entry of `SECURITY_MIDDLEWARE` isn't in `MIDDLEWARE` |
+| `foundation.W006` | `SECURITY_MIDDLEWARE` sits below WhiteNoise, so static files miss the headers |
+| `foundation.W007` | HTTPS is on with no trusted proxy header; silence it if Django serves TLS itself |
 
 ### The frontend
 
@@ -217,6 +248,19 @@ A version such as `0.4.0rc1` is published as a pre-release, for trying a change 
 first by pinning it. Never move or delete a published `v*` tag: projects pin them.
 
 ## Release notes
+
+### Unreleased
+
+Secure by default ([spec 0017](specs/0017-secure-by-default.md)); a minor version.
+
+- `foundation.security(env, debug=DEBUG, ...)` takes the project's `DEBUG`. Unless it's on,
+  cookies are https-only and HSTS is sent, without `HTTPS=true`; `HTTPS` now only overrides.
+  **Projects must:** pass `debug=DEBUG` (left out, it counts as off, and a dev server over http
+  gets https-only cookies), and set `HTTPS=false` on any deploy served over plain http.
+- HSTS covers subdomains (`includeSubDomains`). Before upgrading, make sure every subdomain is
+  served over https, or set `SECURE_HSTS_INCLUDE_SUBDOMAINS = False` afterwards.
+- `SECURITY_MIDDLEWARE` includes Django's `XFrameOptionsMiddleware`.
+- New system checks `foundation.E004`, `E005`, `W006` and `W007` (see "Security headers").
 
 ### 0.3.1
 

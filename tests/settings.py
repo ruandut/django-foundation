@@ -46,7 +46,6 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     *foundation.MFA_MIDDLEWARE,
     "django.contrib.messages.middleware.MessageMiddleware",
-    "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 
 ROOT_URLCONF = "tests.urls"
@@ -76,7 +75,7 @@ REST_FRAMEWORK = {
     **foundation.rest_framework(env, debug=DEBUG),
 }
 
-globals().update(foundation.security(env, secret_key=SECRET_KEY))
+globals().update(foundation.security(env, debug=DEBUG, secret_key=SECRET_KEY))
 globals().update(foundation.backups(env, media_root=MEDIA_ROOT, name="tests"))
 # A fixed, invented Fernet key: tests only.
 os.environ.setdefault("MFA_ENCRYPTION_KEY", "dGVzdHMtb25seS10ZXN0cy1vbmx5LXRlc3RzLW9ubHk=")

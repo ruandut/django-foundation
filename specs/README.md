@@ -33,3 +33,4 @@ with it and keep those numbers. New specs continue from 0016.
 | 0014 | Rolling the database back to a backup, with maintenance mode | Done (tests only) |
 | 0015 | Where backups go: a folder or Amazon S3 | Done (tests only) |
 | [0016](0016-two-factor-sign-in.md) | Two-factor sign-in: authenticator app, security keys, recovery codes | Done |
+| [0017](0017-secure-by-default.md) | Secure by default: every security header on unless in debug | Done |
