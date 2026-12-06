@@ -163,20 +163,60 @@ The backup tests that run real `pg_dump`/`pg_restore` skip without them; on a Ma
 way: its tables and migrations are named after it, so changing it would orphan existing
 installs' backups.
 
-## Releasing
+## CI/CD
 
-Changes reach `main` through pull requests, and CI (`.github/workflows/ci.yml`: ruff and
-pytest against Postgres 18) runs on each pull request and again on `main` after the merge.
+This package uses **trunk-based development**: `main` is the only long-lived branch, every change
+reaches it through a short-lived branch and a pull request, and `main` is always green. Merging
+doesn't release anything. A release is a separate, deliberate step, and projects only ever
+install releases.
 
-To release, merge a pull request that changes `version` in `pyproject.toml` (and runs
-`uv lock`). Once CI passes on `main`, `.github/workflows/release.yml` tags that commit
-`vX.Y.Z` and publishes a GitHub Release with the wheel and sdist, its notes made from the
-pull requests since the last one. A merge that leaves the version alone releases nothing. A
-version such as `0.3.0rc1` is published as a pre-release, for trying a change in one project
-first. Projects then move their `uv add` URL to the new tag.
+### Making a change
 
-A new feature, a new dependency or anything a project must change is a new minor version
-(`0.2.0` → `0.3.0`); a fix that needs nothing of projects is a patch (`0.2.1`).
+1. Branch from an up-to-date `main`: `spec/NNNN-short-name` for a feature (see
+   [specs](specs/README.md)), or `fix/…`, `docs/…`, `chore/…`. Keep it small and short-lived.
+2. Run the tests and ruff (above), push, and open a pull request into `main`. The template asks
+   what kind of release the change needs, what projects must change, and what was tested.
+3. CI must pass, and the branch must be up to date with `main` (press **Update branch** when it
+   isn't). Code scanning comments on the pull request too, and every review thread must be
+   resolved before it can merge.
+4. Merge, and delete the branch.
+
+### The pipeline
+
+| Step | Workflow | What happens |
+|---|---|---|
+| Pull request | CI (`.github/workflows/ci.yml`) | `lint` (ruff) and `test` (pytest against Postgres 18), side by side. Both are required. |
+| Pull request | CodeQL (GitHub's default setup) | Scans the change; findings show up as review comments. |
+| Merge to `main` | CI | Runs again on `main`. |
+| CI passes on `main` | Release (`.github/workflows/release.yml`) | If the version is new, releases it (below); otherwise does nothing. |
+| Weekly, and on new advisories | Dependabot (`.github/dependabot.yml`) | Opens pull requests into `main`: grouped minor and patch updates, majors on their own, security fixes as soon as they're published. |
+
+GitHub rulesets enforce it: `main` takes no direct pushes or force pushes, can't be deleted, and
+only takes a pull request whose required checks pass; `v*` release tags can't be moved or
+deleted. Actions are pinned to commit SHAs, and Dependabot keeps them current.
+
+### Releasing
+
+Releases follow [semantic versioning](https://semver.org), and the version is the one in
+`pyproject.toml`. To release, bump it (and run `uv lock`) on a `release/X.Y.Z` branch, with the
+install line above and a section below for the new version, open its pull request into `main`,
+and merge it once CI passes. When CI passes on that merge, Release sees a version with no
+`v<version>` tag yet: it builds the wheel and sdist, tags the commit `vX.Y.Z`, and publishes a
+GitHub Release with both attached and notes listing the merged pull requests. Merges that leave
+the version alone release nothing. If a release fails partway, **Run workflow** on Release
+(from `main`) retries it. Projects then move their `uv add` URL to the new tag.
+
+Pick the number by what changed since the last release:
+
+- **patch** (`0.3.0` → `0.3.1`): fixes that ask nothing of projects;
+- **minor** (`0.3.1` → `0.4.0`): new features, new dependencies, or anything a project must
+  change. Say what below and in the pull request. Before 1.0, minor versions stand in for
+  breaking changes.
+
+A version such as `0.4.0rc1` is published as a pre-release, for trying a change in one project
+first by pinning it. Never move or delete a published `v*` tag: projects pin them.
+
+## Release notes
 
 ### 0.3.1
 

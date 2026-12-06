@@ -84,33 +84,63 @@ If a spec conflicts with the architecture table or the rules above, stop and rai
 - Say plainly what wasn't tested (no real browser for WebAuthn, no real AWS, no real Hatchet
   server), and don't report an inferred cause as fact.
 
-## Git, CI and releases
+## CI/CD
 
-The flow: branch off `main` → pull request → CI on the PR → merge → CI on `main` → if the
-version changed, a release. `main` is always green and always releasable.
+We use **trunk-based development**: `main` is the only long-lived branch, every change reaches it
+through a short-lived branch and a pull request, and `main` is always green and always
+releasable. Releasing is a separate, deliberate step: a version bump. The README's "CI/CD"
+section is the user-facing version of this.
 
-- **CI** (`.github/workflows/ci.yml`) runs on every pull request and on every push to `main`,
-  as two jobs side by side: `lint` (`ruff check`, `ruff format --check`; installs only the
-  `lint` dependency group) and `test` (pytest against a Postgres 18 service, with the Postgres
-  18 client for `pg_dump`). A newer push to the same ref cancels the older run.
-- **Release** (`.github/workflows/release.yml`) runs when CI finishes on a push to `main`, and
-  only if it passed. If `pyproject.toml`'s version has no `v<version>` tag yet, it builds the
-  wheel and sdist, tags that commit and publishes a GitHub Release with notes from the merged
-  PRs. Otherwise it does nothing, so most merges release nothing. `a`/`b`/`rc`/`.dev` versions
-  are published as pre-releases.
-- **Rulesets on GitHub** (not in the repo; Settings → Rules): "Protect main" requires a pull
-  request, the `lint` and `test` checks, and the branch up to date with `main`; it blocks force
-  pushes and deletion, with no bypass, admins included. No approvals are required (Ruan works
-  alone and GitHub won't let you approve your own PR). "Protect release tags" stops `v*` tags
-  from being moved or deleted; creating them stays open for `release.yml`.
-- The job names `lint` and `test` are the required checks. Renaming or adding a required job
-  means changing the "Protect main" ruleset in the same change, or every PR waits forever.
-- Work on a branch off `main` and land it through a pull request. Pushing to `main` is refused.
-  If `main` moves while a PR is open, the PR needs updating ("Update branch") and CI again.
-- Commit only when asked. Never push unless asked. Never merge a PR or turn on auto-merge
-  unless Ruan asks.
-- Releasing is bumping `version` in `pyproject.toml` (and `uv lock`) in a pull request.
-  Bump only when Ruan asks, never tag by hand, and never move or delete a published tag:
-  projects pin them.
-- A new feature, new dependency or anything a project must change is a minor version; a fix
-  that asks nothing of projects is a patch. Say what projects must change in the README.
+### The flow
+
+1. Cut a branch from an up-to-date `main`: `spec/NNNN-short-name` for a feature (the spec file's
+   name, with its spec, code and tests), else `fix/…`, `docs/…`, `chore/…`; `release/X.Y.Z` for a
+   release. Keep it small and short-lived: hours or days, not weeks.
+2. Run `uv run pytest` and `uv run ruff check . && uv run ruff format --check .`, then push and
+   open a pull request into `main`. Fill in the template's Release, Projects and Tested lines.
+3. **CI** runs on the pull request. It must pass, and the branch must be up to date with `main`
+   ("Update branch" when it isn't).
+4. Merge (merge commits only). Delete the branch.
+5. **CI** runs again on `main`. Nothing is released: projects pin tags.
+6. **Release** when Ruan asks: a `release/X.Y.Z` pull request that bumps `version` in
+   `pyproject.toml` (and `uv lock`) and moves the README's install line and release notes to it.
+   Once it merges and CI passes, Release sees a version with no `v<version>` tag, builds the
+   wheel and sdist, tags the commit and publishes a GitHub Release with notes from the merged
+   pull requests. Projects then move their `uv add` URL to the new tag.
+
+### Workflows and automation
+
+| What | Where | Runs on | Does |
+|---|---|---|---|
+| CI | `.github/workflows/ci.yml` | every pull request; pushes to `main` | `lint`: ruff check and format (only the `lint` dependency group). `test`: pytest against a Postgres 18 service, with the Postgres 18 client for `pg_dump`. A newer push to the same ref cancels the older run. |
+| Release | `.github/workflows/release.yml` | CI passing on a push to `main`; "Run workflow" on `main` | Releases when the version is new; otherwise does nothing. Pre-releases (`a`/`b`/`rc`/`.dev`) are marked as such. |
+| Dependabot | `.github/dependabot.yml` | weekly; security advisories as they land | Pull requests into `main`: grouped minor and patch updates per ecosystem (uv, Actions), majors on their own. |
+| CodeQL | GitHub's default setup (Settings → Code security) | pull requests into `main`; pushes to `main`; weekly | Code scanning. A finding is a review comment on the pull request, and unresolved comments block the merge. |
+
+- **Actions are pinned to commit SHAs**, with the version in a comment (`@<sha> # v7.0.1`).
+  Add new ones the same way; Dependabot keeps them current.
+- A Dependabot pull request that widens a bound in `pyproject.toml` changes what projects get:
+  read the library's changelog, and make sure the tests cover what we use of it (above all
+  `allauth.mfa`'s internal modules).
+
+### Rules on GitHub
+
+Rulesets live on GitHub, not in the repo (Settings → Rules), with no one able to bypass them,
+admins included:
+
+- **Protect main**: requires a pull request (merge commits only, all review threads resolved,
+  no approvals since Ruan works alone), the `lint` and `test` checks, and the branch up to date;
+  blocks force pushes and deletion. The job names `lint` and `test` are its required checks:
+  rename or add a required job only together with it, or every pull request waits forever.
+- **Protect release tags**: `v*` tags can't be moved or deleted; creating them stays open for
+  `release.yml`.
+
+### Working rules
+
+- Commit only when asked. Never push unless asked; never push to `main`.
+- Never merge a pull request or turn on auto-merge unless Ruan asks.
+- Bump the version only when Ruan asks, in its own `release/X.Y.Z` pull request; never tag by
+  hand, and never move or delete a published tag: projects pin them.
+- Patch for a fix that asks nothing of projects; minor for a new feature, a new dependency or
+  anything a project must change (say what in the README and the pull request). Before 1.0,
+  minor versions stand in for breaking changes.
