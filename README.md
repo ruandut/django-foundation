@@ -15,7 +15,7 @@ Postgres, with no Redis.
 ## Installing
 
 ```bash
-uv add "django-foundation @ https://github.com/ruandut/django-foundation/archive/refs/tags/v0.3.0.tar.gz"
+uv add "django-foundation @ https://github.com/ruandut/django-foundation/archive/refs/tags/v0.3.1.tar.gz"
 ```
 
 Releases are listed on the repository's Releases page. A release tarball needs no `git` in the
@@ -177,6 +177,16 @@ first. Projects then move their `uv add` URL to the new tag.
 
 A new feature, a new dependency or anything a project must change is a new minor version
 (`0.2.0` → `0.3.0`); a fix that needs nothing of projects is a patch (`0.2.1`).
+
+### 0.3.1
+
+Fixes "That was too quick" on the Django admin's login for someone who clicked Log in as soon
+as the captcha said Verified. django-altcha's bundled widget spent its delay before fetching
+the challenge, while `CAPTCHA_MIN_SECONDS` counts from the challenge's issue, so Verified could
+come early. The widget now holds each challenge for `CAPTCHA_MIN_SECONDS` plus half a second
+after it arrives (`foundation_security/captcha_wait.js`), so it says Verified a little later
+and the click is taken. Projects change nothing; the new static file ships with the package
+and is collected as usual. The SPA's widget and the API are unchanged.
 
 ### 0.3.0
 

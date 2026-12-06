@@ -6,11 +6,14 @@ HMAC key, salt and replay store are exercised end to end; only the clock is move
 
 import base64
 import json
+import re
 import time
+from pathlib import Path
 
 import altcha
 import pytest
 from django.contrib.auth import get_user_model
+from django.contrib.staticfiles import finders
 from django.core.cache import cache, caches
 from rest_framework.test import APIClient
 from rest_framework.throttling import SimpleRateThrottle
@@ -187,6 +190,53 @@ def test_admin_login_needs_the_captcha(staff, client, later):
     assert client.session["_auth_user_id"] == str(staff.pk)
 
 
+def test_the_admin_widget_waits_after_fetching_not_before(db, client):
+    # altcha v2's own `delay` runs before the challenge is fetched, so it can't cover a minimum
+    # counted from the challenge's issue. The widget fetches through captcha_wait.js instead,
+    # which is loaded as a plain script ahead of the widget's module.
+    html = client.get("/admin/login/").content.decode()
+    assert f'customfetch="{captcha.WAIT_FETCH}"' in html
+    assert "delay=" not in html
+    tag = r'<script src="[^"]+/captcha_wait\.js" data-wait-ms="(\d+)"></script>'
+    script = re.search(tag, html)
+    assert script and html.index(script.group(0)) < html.index("<altcha-widget")
+    assert int(script.group(1)) == captcha.widget_wait_ms()
+    js = Path(finders.find("foundation_security/captcha_wait.js")).read_text()
+    assert f"window.{captcha.WAIT_FETCH} = " in js
+
+
+def test_admin_login_accepts_a_click_on_verified_and_refuses_one_sooner(staff, monkeypatch):
+    """Regression: the widget said Verified a solve's time (2-3 s) after fetching its challenge,
+    and the server refused anything under 3 s from the challenge's issue. Now it holds the challenge
+    for wait_ms after it arrives, which is after its issue, so its earliest Verified is at
+    issue + wait_ms. A click then gets in; one at a solve's speed is still refused."""
+    from django.test import Client
+
+    html = Client().get("/admin/login/").content.decode()
+    wait = int(re.search(r'data-wait-ms="(\d+)"', html).group(1)) / 1000
+    assert wait >= captcha.settings.CAPTCHA_MIN_SECONDS
+
+    def post_at(seconds_after_issue: float):
+        payload = solve()
+        issued = captcha.issued_at(payload)
+        monkeypatch.setattr(captcha.time, "time", lambda: issued + seconds_after_issue)
+        client = Client()
+        body = {"username": "boss", "password": "pw", "altcha": payload}
+        return client, client.post("/admin/login/", body)
+
+    # At bot speed, or when the old widget said Verified: refused.
+    for sooner in (0.2, 2.0, captcha.settings.CAPTCHA_MIN_SECONDS - 0.01):
+        client, res = post_at(sooner)
+        assert res.status_code == 200
+        assert captcha.TOO_FAST in res.content.decode()
+        assert "_auth_user_id" not in client.session
+
+    # The moment the widget says Verified: in.
+    client, res = post_at(wait)
+    assert res.status_code == 302
+    assert client.session["_auth_user_id"] == str(staff.pk)
+
+
 # --- rate limits ---------------------------------------------------------------------------
 
 
@@ -272,7 +322,7 @@ def test_the_admin_widget_follows_the_settings(db, client, settings):
     settings.CAPTCHA_MIN_SECONDS = 5
     html = client.get("/admin/login/").content.decode()
     assert 'challengeurl="/elsewhere/captcha/"' in html
-    assert 'delay="5500"' in html
+    assert 'data-wait-ms="5500"' in html
 
 
 def test_captcha_protected_views_only_check_posts(user, later):
