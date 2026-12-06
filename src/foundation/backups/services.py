@@ -42,7 +42,9 @@ def _enqueue(schedule_id: int | None, backup_id: int) -> None:
     # Imported here: tasks.py builds the Hatchet client, which needs a token to exist.
     from .tasks import BackupInput, backup_database
 
-    backup_database.run_no_wait(BackupInput(schedule_id=schedule_id, backup_id=backup_id))
+    backup_database.run(
+        BackupInput(schedule_id=schedule_id, backup_id=backup_id), wait_for_result=False
+    )
 
 
 class HatchetCrons:
@@ -56,16 +58,16 @@ class HatchetCrons:
             expression=schedule.cron,
             input=BackupInput(schedule_id=schedule.pk),
         )
-        return cron.metadata.id
+        return cron.id
 
     def delete(self, cron_id: str) -> None:
-        from hatchet_sdk.clients.rest.exceptions import NotFoundException
+        from hatchet_sdk.clients.rest.exceptions import NotFoundError
 
         from foundation.jobs.hatchet import get_hatchet
 
         try:
-            get_hatchet().cron.delete(cron_id)
-        except NotFoundException:
+            get_hatchet().crons.delete(cron_id)
+        except NotFoundError:
             pass  # Already gone, which is what we wanted.
 
     def ids(self) -> set[str]:
@@ -74,8 +76,8 @@ class HatchetCrons:
 
         from .tasks import backup_database
 
-        crons = get_hatchet().cron.list(workflow_name=backup_database.name, limit=1000)
-        return {cron.metadata.id for cron in crons.rows or []}
+        crons = get_hatchet().crons.list(workflow_name=backup_database.name, limit=1000)
+        return {cron.id for cron in crons}
 
 
 def _crons() -> HatchetCrons:
@@ -357,7 +359,7 @@ def request_restore(backup: Backup, requested_by: str) -> Restore:
 def _enqueue_restore(restore_id: int) -> None:
     from .tasks import RestoreInput, restore_database
 
-    restore_database.run_no_wait(RestoreInput(restore_id=restore_id))
+    restore_database.run(RestoreInput(restore_id=restore_id), wait_for_result=False)
 
 
 def _queue_restore(restore_id: int) -> None:

@@ -15,7 +15,7 @@ Postgres, with no Redis.
 ## Installing
 
 ```bash
-uv add "django-foundation @ https://github.com/ruandut/django-foundation/archive/refs/tags/v0.2.0.tar.gz"
+uv add "django-foundation @ https://github.com/ruandut/django-foundation/archive/refs/tags/v0.3.0.tar.gz"
 ```
 
 Releases are listed on the repository's Releases page. A release tarball needs no `git` in the
@@ -177,6 +177,19 @@ first. Projects then move their `uv add` URL to the new tag.
 
 A new feature, a new dependency or anything a project must change is a new minor version
 (`0.2.0` → `0.3.0`); a fix that needs nothing of projects is a patch (`0.2.1`).
+
+### 0.3.0
+
+Moves to `hatchet-sdk` 2 (`>=2.0.2,<3`). The package's own tasks, worker and backup crons are
+migrated, and the environment variables (`HATCHET_CLIENT_TOKEN`, ...) are unchanged. A
+project's own Hatchet code has to move with it; the changes the package needed were:
+
+- `task.run_no_wait(input)` is gone: use `task.run(input, wait_for_result=False)`.
+- `hatchet.cron` is now `hatchet.crons`; `crons.list(...)` returns a plain list (no `.rows`),
+  and a `CronTrigger`'s id is `cron.id` (no `.metadata.id`).
+- `hatchet_sdk.clients.rest.exceptions.NotFoundException` is now `NotFoundError`.
+
+SDK 2's workers need a Hatchet engine of at least v0.80.
 
 ### 0.2.0
 
