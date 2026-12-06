@@ -260,6 +260,14 @@ Each version starts with its **Upgrade steps**: what a project changes when it m
 version ("none" when nothing). Do them for every version after yours, oldest first. The same
 notes open each version's GitHub Release.
 
+### Unreleased
+
+**Upgrade steps:** none.
+
+**What changed**
+
+- A GitHub Release's notes no longer break lines mid-sentence where the README wraps them.
+
 ### 0.4.1
 
 **Upgrade steps:** none.

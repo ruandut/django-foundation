@@ -59,6 +59,43 @@ def test_a_versions_notes_stop_at_the_next_heading_with_links_made_absolute():
     assert "(https://example.com)" in notes and "(#installing)" in notes
 
 
+def test_wrapped_lines_are_joined_but_blocks_and_code_are_kept():
+    # A release page breaks the line at every newline; the README wraps at 100 characters.
+    wrapped = """Intro that
+wraps.
+
+**Upgrade steps**
+
+- [ ] A step that
+  wraps.
+  - a nested item
+    that wraps
+- [ ] Next step.
+
+```python
+x = 1
+y = 2
+```
+### Heading
+| a |
+| b |"""
+    assert release_notes.unwrap(wrapped) == """Intro that wraps.
+
+**Upgrade steps**
+
+- [ ] A step that wraps.
+  - a nested item that wraps
+- [ ] Next step.
+
+```python
+x = 1
+y = 2
+```
+### Heading
+| a |
+| b |"""
+
+
 def test_a_version_without_notes_or_upgrade_steps_is_refused():
     with pytest.raises(LookupError, match='no "### 2.0.0"'):
         release_notes.notes(SAMPLE, "2.0.0", "owner/repo")
