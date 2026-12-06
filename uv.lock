@@ -478,7 +478,7 @@ wheels = [
 
 [[package]]
 name = "django-foundation"
-version = "0.2.0"
+version = "0.3.0"
 source = { editable = "." }
 dependencies = [
     { name = "django" },
@@ -516,7 +516,7 @@ requires-dist = [
     { name = "django-environ", specifier = ">=0.14.0" },
     { name = "djangorestframework", specifier = ">=3.18.3" },
     { name = "djangorestframework-simplejwt", specifier = ">=5.5.1" },
-    { name = "hatchet-sdk", specifier = ">=1.43.0" },
+    { name = "hatchet-sdk", specifier = ">=2.0.2,<3" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.6" },
 ]
 provides-extras = ["s3"]
@@ -668,7 +668,7 @@ wheels = [
 
 [[package]]
 name = "hatchet-sdk"
-version = "1.46.0"
+version = "2.0.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp" },
@@ -683,9 +683,9 @@ dependencies = [
     { name = "typing-inspection" },
     { name = "urllib3" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d6/c7/d9635194ac3ccb5fbd2879aa9230afae866be648281ddd38dfb8c9ab13ab/hatchet_sdk-1.46.0.tar.gz", hash = "sha256:ab49e3c5f6fcc6032ce25bad022a850b3a702c46be7c200fbe7715cc8ef5ecfd", size = 5400, upload-time = "2026-11-13T18:50:32.091Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b0/07/bde3c0462f01423738497c8360f3ca9548ce3bcc3707c26737ba660f6524/hatchet_sdk-2.0.2.tar.gz", hash = "sha256:ace430e4cd015a500eddc4774467ad4288e8649301e8e82e4a625958944bb7e8", size = 6076, upload-time = "2026-12-03T21:23:48.525Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/0a/72/099213eeedb6137315d7142cc0513750349c55e9eda7345b4497fed008cf/hatchet_sdk-1.46.0-py3-none-any.whl", hash = "sha256:d4788d6e4795c5a4a3173165e5a2ec54d7d2523846f502883f4cb1b6022e5983", size = 728450, upload-time = "2026-11-13T18:50:33.922Z" },
+    { url = "https://files.pythonhosted.org/packages/f6/e3/3ccced7caf17e63d911828ab3e56804927eb7d5e9c926ac827efb985169f/hatchet_sdk-2.0.2-py3-none-any.whl", hash = "sha256:58ffad71c115a2f7ad89455918ac32d2612d513aa181ed5e67543fe2843e7c47", size = 750901, upload-time = "2026-12-03T21:23:50.218Z" },
 ]
 
 [[package]]
