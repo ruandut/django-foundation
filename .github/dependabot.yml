@@ -1,0 +1,24 @@
+# Version updates come weekly; security updates as soon as an advisory lands. Both open pull
+# requests into main, like any other change. Minor and patch updates are grouped per ecosystem;
+# majors come on their own.
+#
+# Bounds in pyproject.toml are what projects get, so a pull request that widens one (a new major,
+# or a pinned minor range such as django-allauth's) needs the tests to cover what we use of it.
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      python:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
