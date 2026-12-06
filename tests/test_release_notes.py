@@ -79,7 +79,9 @@ y = 2
 ### Heading
 | a |
 | b |"""
-    assert release_notes.unwrap(wrapped) == """Intro that wraps.
+    assert (
+        release_notes.unwrap(wrapped)
+        == """Intro that wraps.
 
 **Upgrade steps**
 
@@ -94,6 +96,7 @@ y = 2
 ### Heading
 | a |
 | b |"""
+    )
 
 
 def test_a_version_without_notes_or_upgrade_steps_is_refused():
