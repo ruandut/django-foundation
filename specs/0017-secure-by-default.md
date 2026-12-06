@@ -39,6 +39,8 @@ middleware the project had to list by hand, with nothing saying when one was mis
   - `foundation.W007`: debug is off and HTTPS is on, but `X-Forwarded-Proto` isn't trusted
     (`NUM_PROXIES` is 0). Behind a proxy that ends TLS, Django then never sees an https request
     and sends no HSTS. A project serving TLS itself silences it.
+  - `foundation.W008`: debug is on but cookies are https-only: `debug=DEBUG` probably wasn't
+    passed.
 - Breaking for projects that ran with debug off and `HTTPS` unset: they get secure cookies and
   HSTS. One served over plain http in production sets `HTTPS=false`. A minor version.
 
@@ -92,11 +94,17 @@ middleware the project had to list by hand, with nothing saying when one was mis
 - Then a warning says HSTS won't be sent behind a proxy
 - And there's no warning once the proxy is trusted, or in debug
 
+### AT-0017-11 — Debug with https-only cookies is reported
+- Given a project in debug that didn't pass `debug=DEBUG`, so its cookies are https-only
+- Then a warning says to pass it
+- And there's no warning once it's passed, or with debug off
+
 ## Implementation notes
 - `src/foundation/settings.py`: `security()` takes `debug`; `HTTPS` defaults to `not debug` and
   sets the cookie and HSTS settings both ways. `SECURITY_MIDDLEWARE` gains
   `XFrameOptionsMiddleware`.
-- `src/foundation/security/apps.py`: registers the checks E004, E005, W006 and W007.
+- `src/foundation/security/apps.py`: registers the checks E004, E005, W006 and W007, and W008
+  (AT-0017-11, added after 0.4.0 shipped, in 0.4.1).
 - Tests: `tests/test_security.py` (`test_at_0017_*`). The test project now passes
   `debug=DEBUG` and no longer lists `XFrameOptionsMiddleware` itself.
 - Not tested: a real proxy or a real browser enforcing HSTS; the tests read the headers Django

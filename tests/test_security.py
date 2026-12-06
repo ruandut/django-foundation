@@ -409,6 +409,15 @@ def test_at_0017_10_an_https_site_with_no_trusted_proxy_header_is_reported():
     assert "foundation.W007" not in _ids(DEBUG=False, SECURE_HSTS_SECONDS=0)
 
 
+def test_at_0017_11_debug_with_https_only_cookies_is_reported():
+    # security() left without debug=DEBUG in a project whose DEBUG is on.
+    forgot = foundation.security(_Env(ALTCHA_HMAC_KEY="k"))
+    assert "foundation.W008" in _ids(DEBUG=True, **forgot)
+    passed = foundation.security(_Env(ALTCHA_HMAC_KEY="k"), debug=True)
+    assert "foundation.W008" not in _ids(DEBUG=True, **passed)
+    assert "foundation.W008" not in _ids(DEBUG=False, **forgot)
+
+
 # --- views and settings helpers ------------------------------------------------------------
 
 
