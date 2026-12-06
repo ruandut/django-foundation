@@ -1,0 +1,5 @@
+{% load static %}{% comment %}
+  django-altcha's widget, preceded by the script that makes it wait out
+  CAPTCHA_MIN_SECONDS (static/foundation_security/captcha_wait.js).
+{% endcomment %}<script src="{% static 'foundation_security/captcha_wait.js' %}" data-wait-ms="{{ wait_ms }}"></script>
+{% include "altcha_widget.html" %}

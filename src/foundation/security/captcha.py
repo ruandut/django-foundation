@@ -22,7 +22,7 @@ from django.conf import settings
 from django.contrib.admin.forms import AdminAuthenticationForm
 from django.forms import ValidationError as DjangoValidationError
 from django.http import JsonResponse
-from django_altcha import AltchaField, get_hmac_key
+from django_altcha import AltchaField, AltchaWidget, get_hmac_key
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import AllowAny
 from rest_framework.views import APIView
@@ -31,6 +31,8 @@ from .throttling import CaptchaThrottle, with_defaults
 
 ISSUED_PARAM = "issued"
 TOO_FAST = "That was too quick. Wait a moment and try again."
+# The admin widget's customfetch, defined by static/foundation_security/captcha_wait.js.
+WAIT_FETCH = "foundationCaptchaFetch"
 
 
 def new_challenge() -> altcha.Challenge:
@@ -93,6 +95,23 @@ def verify(request) -> None:
         raise ValidationError({"altcha": e.messages}) from e
 
 
+def widget_wait_ms() -> int:
+    """How long the admin widget holds a challenge after it arrives, before it solves it and
+    says Verified: CAPTCHA_MIN_SECONDS and half a second, for server clocks that differ."""
+    return int(settings.CAPTCHA_MIN_SECONDS * 1000) + 500
+
+
+class AdminAltchaWidget(AltchaWidget):
+    """django-altcha's widget, fetching through captcha_wait.js so it waits out the minimum."""
+
+    template_name = "foundation_security/altcha_widget.html"
+
+    def get_context(self, name, value, attrs):
+        context = super().get_context(name, value, attrs)
+        context["wait_ms"] = widget_wait_ms()
+        return context
+
+
 class AdminLoginForm(AdminAuthenticationForm):
     """The Django admin's login, with the same captcha. django-altcha renders its own widget."""
 
@@ -109,14 +128,16 @@ class AdminLoginForm(AdminAuthenticationForm):
         super().__init__(*args, **kwargs)
         if not apps.is_installed("foundation.mfa"):
             del self.fields["code"]
-        # django-altcha's bundled widget (v2) calls the minimum time `delay`, in milliseconds.
+        # Not the widget's own `delay`: altcha v2 waits that out before fetching the challenge,
+        # while the minimum counts from its issue. captcha_wait.js waits after the fetch.
         # Built here, not on the class, so it follows the settings in force.
-        self.fields["altcha"].widget = AltchaField(
+        options = AltchaField(
             challengeurl=settings.CAPTCHA_CHALLENGE_URL,
+            customfetch=WAIT_FETCH,
             hidefooter=True,
             auto="onload",
-            delay=int(settings.CAPTCHA_MIN_SECONDS * 1000) + 500,
-        ).widget
+        ).widget.options
+        self.fields["altcha"].widget = AdminAltchaWidget(options=options)
 
     def clean(self):
         # Before the password check, so wrong guesses spend captchas too.
