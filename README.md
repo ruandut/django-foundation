@@ -22,6 +22,10 @@ Releases are listed on the repository's Releases page. A release tarball needs n
 image that builds your app. For S3 backups, add the
 `s3` extra: `django-foundation[s3] @ …`.
 
+**Upgrading:** move the tag in that URL, then do the **Upgrade steps** of every version after
+yours, oldest first, from [Release notes](#release-notes) (or each version's GitHub Release).
+`manage.py check` reports settings and middleware a version needs but a project lacks.
+
 ## Wiring it in
 
 `settings.py`:
@@ -124,6 +128,7 @@ and without it Django sees every request as http and sends no HSTS.
 | `foundation.E005` | `SecurityMiddleware` or an entry of `SECURITY_MIDDLEWARE` isn't in `MIDDLEWARE` |
 | `foundation.W006` | `SECURITY_MIDDLEWARE` sits below WhiteNoise, so static files miss the headers |
 | `foundation.W007` | HTTPS is on with no trusted proxy header; silence it if Django serves TLS itself |
+| `foundation.W008` | Debug is on but cookies are https-only: `debug=DEBUG` probably wasn't passed |
 
 ### The frontend
 
@@ -230,12 +235,14 @@ deleted. Actions are pinned to commit SHAs, and Dependabot keeps them current.
 
 Releases follow [semantic versioning](https://semver.org), and the version is the one in
 `pyproject.toml`. To release, bump it (and run `uv lock`) on a `release/X.Y.Z` branch, with the
-install line above and a section below for the new version, open its pull request into `main`,
-and merge it once CI passes. When CI passes on that merge, Release sees a version with no
-`v<version>` tag yet: it builds the wheel and sdist, tags the commit `vX.Y.Z`, and publishes a
-GitHub Release with both attached and notes listing the merged pull requests. Merges that leave
-the version alone release nothing. If a release fails partway, **Run workflow** on Release
-(from `main`) retries it. Projects then move their `uv add` URL to the new tag.
+install line above, and rename "Unreleased" below to the new version. Its **Upgrade steps** list
+what projects must change, or say "none". Open its pull request into `main`, and merge it once
+CI passes. When CI passes on that merge, Release sees a version with no `v<version>` tag yet: it
+builds the wheel and sdist, tags the commit `vX.Y.Z`, and publishes a GitHub Release with both
+attached, that version's notes from this README, and the merged pull requests. A README with no
+notes for the version, or notes without upgrade steps, stops the release before it tags.
+Merges that leave the version alone release nothing. If a release fails partway, **Run
+workflow** on Release (from `main`) retries it. Projects then move their `uv add` URL to the new tag.
 
 Pick the number by what changed since the last release:
 
@@ -249,43 +256,81 @@ first by pinning it. Never move or delete a published `v*` tag: projects pin the
 
 ## Release notes
 
+Each version starts with its **Upgrade steps**: what a project changes when it moves to that
+version ("none" when nothing). Do them for every version after yours, oldest first. The same
+notes open each version's GitHub Release.
+
+### Unreleased
+
+**Upgrade steps:** none.
+
+**What changed**
+
+- Every version's notes now open with its **Upgrade steps**, and each GitHub Release carries
+  them (from this README), above the list of merged pull requests.
+- New system check `foundation.W008`: debug is on but cookies are https-only, which usually
+  means `debug=DEBUG` wasn't passed to `foundation.security(...)` (see 0.4.0's steps).
+
 ### 0.4.0
 
-Secure by default ([spec 0017](specs/0017-secure-by-default.md)); a minor version.
+Secure by default ([spec 0017](specs/0017-secure-by-default.md)): every security header on
+unless in debug.
 
-- `foundation.security(env, debug=DEBUG, ...)` takes the project's `DEBUG`. Unless it's on,
-  cookies are https-only and HSTS is sent, without `HTTPS=true`; `HTTPS` now only overrides.
-  **Projects must:** pass `debug=DEBUG` (left out, it counts as off, and a dev server over http
-  gets https-only cookies), and set `HTTPS=false` on any deploy served over plain http.
-- HSTS covers subdomains (`includeSubDomains`). Before upgrading, make sure every subdomain is
-  served over https, or set `SECURE_HSTS_INCLUDE_SUBDOMAINS = False` afterwards.
+**Upgrade steps**
+
+- [ ] Pass the project's `DEBUG` to `foundation.security(env, debug=DEBUG, ...)`. Left out,
+  it counts as off: cookies are https-only, even on a dev server over http.
+- [ ] On any production site served over plain http, set `HTTPS=false`, or sign-in breaks
+  there (the browser drops https-only cookies).
+- [ ] Make sure every subdomain of the site's domain is served over https, or set
+  `SECURE_HSTS_INCLUDE_SUBDOMAINS = False` after `foundation.security(...)`.
+- [ ] Behind a proxy that ends TLS, set `NUM_PROXIES`. If Django serves TLS itself, add
+  `"foundation.W007"` to `SILENCED_SYSTEM_CHECKS`.
+- [ ] Run `manage.py check` and fix what it reports.
+
+**What changed**
+
+- Unless debug is on, cookies are https-only and HSTS is sent without `HTTPS=true`; `HTTPS`
+  now only overrides.
+- HSTS covers subdomains (`includeSubDomains`). Not preloaded.
 - `SECURITY_MIDDLEWARE` includes Django's `XFrameOptionsMiddleware`.
 - New system checks `foundation.E004`, `E005`, `W006` and `W007` (see "Security headers").
 
 ### 0.3.1
+
+**Upgrade steps:** none. The new static file ships with the package and is collected as usual.
+
+**What changed**
 
 Fixes "That was too quick" on the Django admin's login for someone who clicked Log in as soon
 as the captcha said Verified. django-altcha's bundled widget spent its delay before fetching
 the challenge, while `CAPTCHA_MIN_SECONDS` counts from the challenge's issue, so Verified could
 come early. The widget now holds each challenge for `CAPTCHA_MIN_SECONDS` plus half a second
 after it arrives (`foundation_security/captcha_wait.js`), so it says Verified a little later
-and the click is taken. Projects change nothing; the new static file ships with the package
-and is collected as usual. The SPA's widget and the API are unchanged.
+and the click is taken. The SPA's widget and the API are unchanged.
 
 ### 0.3.0
 
+**Upgrade steps**
+
+- [ ] Run a Hatchet engine of at least v0.80: SDK 2's workers need it.
+- [ ] Move the project's own Hatchet code to `hatchet-sdk` 2:
+  - `task.run_no_wait(input)` is gone: use `task.run(input, wait_for_result=False)`.
+  - `hatchet.cron` is now `hatchet.crons`; `crons.list(...)` returns a plain list (no
+    `.rows`), and a `CronTrigger`'s id is `cron.id` (no `.metadata.id`).
+  - `hatchet_sdk.clients.rest.exceptions.NotFoundException` is now `NotFoundError`.
+
+**What changed**
+
 Moves to `hatchet-sdk` 2 (`>=2.0.2,<3`). The package's own tasks, worker and backup crons are
-migrated, and the environment variables (`HATCHET_CLIENT_TOKEN`, ...) are unchanged. A
-project's own Hatchet code has to move with it; the changes the package needed were:
-
-- `task.run_no_wait(input)` is gone: use `task.run(input, wait_for_result=False)`.
-- `hatchet.cron` is now `hatchet.crons`; `crons.list(...)` returns a plain list (no `.rows`),
-  and a `CronTrigger`'s id is `cron.id` (no `.metadata.id`).
-- `hatchet_sdk.clients.rest.exceptions.NotFoundException` is now `NotFoundError`.
-
-SDK 2's workers need a Hatchet engine of at least v0.80.
+migrated, and the environment variables (`HATCHET_CLIENT_TOKEN`, ...) are unchanged.
 
 ### 0.2.0
+
+**Upgrade steps:** none. `django-allauth[mfa]` is now installed with the package; a project
+that wants two-factor sign-in adds the apps, settings and URLs under "Two-factor sign-in".
+
+**What changed**
 
 Adds two-factor sign-in (`foundation.mfa`). `django-allauth[mfa]` is now a dependency of every
 install; nothing changes for a project that doesn't add the 2FA apps, settings and URLs above.

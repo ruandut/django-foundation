@@ -17,6 +17,7 @@ class SecurityConfig(AppConfig):
         checks.register(check_settings)
         checks.register(check_middleware, checks.Tags.security)
         checks.register(check_proxy, checks.Tags.security)
+        checks.register(check_debug, checks.Tags.security)
 
 
 def check_settings(app_configs, **kwargs):
@@ -80,5 +81,21 @@ def check_proxy(app_configs, **kwargs):
             hint="Set NUM_PROXIES to the proxies in front of Django. If Django serves TLS "
             'itself, add "foundation.W007" to SILENCED_SYSTEM_CHECKS.',
             id="foundation.W007",
+        )
+    ]
+
+
+def check_debug(app_configs, **kwargs):
+    """In debug with https-only cookies, sign-in fails on a dev server over http. Usually it
+    means security() wasn't given debug=DEBUG, so it took debug as off."""
+    if not settings.DEBUG or not settings.SESSION_COOKIE_SECURE:
+        return []
+    return [
+        checks.Warning(
+            "DEBUG is on but cookies are https-only, so signing in over http won't work.",
+            hint="Pass debug=DEBUG to foundation.settings.security(env, ...). If this dev "
+            'server is served over https on purpose, add "foundation.W008" to '
+            "SILENCED_SYSTEM_CHECKS.",
+            id="foundation.W008",
         )
     ]

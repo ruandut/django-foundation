@@ -36,6 +36,10 @@ rules that aren't obvious from the code.
   `apps.is_installed(...)` before importing it.
 - Behaviour a project sees (endpoints, response shapes, settings, env vars) is documented in the
   README in the same change. Breaking one is a new minor version and a line in the README.
+- Every change a project must make goes in the README's "Unreleased" release notes, in the same
+  change, as an **Upgrade steps** checkbox it can act on (code to paste, a variable to set).
+  "**Upgrade steps:** none." when there are none. Where a check can catch a project that skipped
+  a step, add a system check too: projects miss notes, not startup warnings.
 - Dependencies are few. A new one needs a reason; optional features go in an extra
   (`[s3]`). When we lean on another library's internal modules (`allauth.mfa.*.internal`), its
   version is pinned to a minor range in `pyproject.toml` and our tests cover what we use.
@@ -103,7 +107,9 @@ section is the user-facing version of this.
 4. Merge (merge commits only). Delete the branch.
 5. **CI** runs again on `main`. Nothing is released: projects pin tags.
 6. **Release** when Ruan asks: a `release/X.Y.Z` pull request that bumps `version` in
-   `pyproject.toml` (and `uv lock`) and moves the README's install line and release notes to it.
+   `pyproject.toml` (and `uv lock`), moves the README's install line to it and renames the
+   release notes' "Unreleased" to it. Release copies that section, upgrade steps first, into the
+   GitHub Release (`scripts/release_notes.py`), and refuses to tag without it.
    Once it merges and CI passes, Release sees a version with no `v<version>` tag, builds the
    wheel and sdist, tags the commit and publishes a GitHub Release with notes from the merged
    pull requests. Projects then move their `uv add` URL to the new tag.
@@ -113,7 +119,7 @@ section is the user-facing version of this.
 | What | Where | Runs on | Does |
 |---|---|---|---|
 | CI | `.github/workflows/ci.yml` | every pull request; pushes to `main` | `lint`: ruff check and format (only the `lint` dependency group). `test`: pytest against a Postgres 18 service, with the Postgres 18 client for `pg_dump`. A newer push to the same ref cancels the older run. |
-| Release | `.github/workflows/release.yml` | CI passing on a push to `main`; "Run workflow" on `main` | Releases when the version is new; otherwise does nothing. Pre-releases (`a`/`b`/`rc`/`.dev`) are marked as such. |
+| Release | `.github/workflows/release.yml` | CI passing on a push to `main`; "Run workflow" on `main` | Releases when the version is new; otherwise does nothing. Notes: the README's section for the version, then the merged pull requests. Pre-releases (`a`/`b`/`rc`/`.dev`) are marked as such. |
 | Dependabot | `.github/dependabot.yml` | weekly; security advisories as they land | Pull requests into `main`: grouped minor and patch updates per ecosystem (uv, Actions), majors on their own. |
 | CodeQL | GitHub's default setup (Settings → Code security) | pull requests into `main`; pushes to `main`; weekly | Code scanning. A finding is a review comment on the pull request, and unresolved comments block the merge. |
 
