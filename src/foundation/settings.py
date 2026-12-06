@@ -5,7 +5,7 @@
 
     env = environ.Env()
     ...
-    globals().update(foundation.security(env, secret_key=SECRET_KEY))
+    globals().update(foundation.security(env, debug=DEBUG, secret_key=SECRET_KEY))
     REST_FRAMEWORK = {..., **foundation.rest_framework(env, debug=DEBUG)}
     globals().update(foundation.backups(env, media_root=MEDIA_ROOT, name="my-app"))
 
@@ -15,7 +15,8 @@ SECURE_CSP["img-src"].append("https://tiles.example.com"). Environment variables
     ALTCHA_HMAC_KEY   signs captcha challenges (openssl rand -hex 32)
     CAPTCHA_ENABLED   "false" skips captcha checks (the widget still runs)
     NUM_PROXIES       proxies in front of Django that append to X-Forwarded-For (default 0)
-    HTTPS             "true" once served over https: secure cookies and HSTS
+    HTTPS             secure cookies and HSTS (with includeSubDomains); on unless in debug,
+                      "false" for a site served over plain http
     THROTTLE_ANON, THROTTLE_USER, THROTTLE_AUTH, THROTTLE_CAPTCHA, THROTTLE_MFA   rates such
                       as "10/min"
     MFA_ENCRYPTION_KEY   Fernet key(s) for 2FA secrets, comma-separated; the first encrypts
@@ -33,9 +34,12 @@ from django.utils.csp import CSP
 
 SECURITY_MIDDLEWARE = [
     # Straight after django.middleware.security.SecurityMiddleware, and above WhiteNoise, so
-    # the files it serves get these headers too.
+    # the files it serves get these headers too. foundation.security's checks say when one is
+    # missing or misplaced.
     "django.middleware.csp.ContentSecurityPolicyMiddleware",
     "foundation.security.middleware.PermissionsPolicyMiddleware",
+    # Harmless if the project lists it as well: it leaves a header already set alone.
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 
 MFA_MIDDLEWARE = [
@@ -50,9 +54,14 @@ BACKUPS_MIDDLEWARE = [
 ]
 
 
-def security(env, *, secret_key: str | None = None, csp: dict | None = None) -> dict:
+def security(
+    env, *, debug: bool = False, secret_key: str | None = None, csp: dict | None = None
+) -> dict:
     """The cache, captcha and security-header settings.
 
+    `debug`: the project's DEBUG. Off (the default), cookies are https-only and HSTS is sent;
+    in debug they aren't, so a dev server works over http. HTTPS overrides it either way. Every
+    other header is on regardless.
     `secret_key`: when given and ALTCHA_HMAC_KEY isn't set, the captcha's key is derived from
     it, so an install that predates ALTCHA_HMAC_KEY keeps working. Leave it out to make
     ALTCHA_HMAC_KEY required. `csp`: directives to add to the Content Security Policy's.
@@ -112,18 +121,21 @@ def security(env, *, secret_key: str | None = None, csp: dict | None = None) -> 
         "X_FRAME_OPTIONS": "DENY",
         "SESSION_COOKIE_HTTPONLY": True,
     }
-    # HTTPS=true once the site is served over https (usually by a proxy in front). Cookies
-    # become https-only and browsers are told to stick to https. Redirecting http to https is
-    # the proxy's job: healthchecks and the LAN use plain http.
-    if env.bool("HTTPS", default=False):
-        values.update(
-            SESSION_COOKIE_SECURE=True,
-            CSRF_COOKIE_SECURE=True,
-            SECURE_HSTS_SECONDS=60 * 60 * 24 * 365,
-        )
-        if env.int("NUM_PROXIES", default=0):
-            # Only trust the proxy's word that the request came over https when there is one.
-            values["SECURE_PROXY_SSL_HEADER"] = ("HTTP_X_FORWARDED_PROTO", "https")
+    # Served over https (usually by a proxy in front) unless in debug; HTTPS says otherwise.
+    # Cookies become https-only and browsers are told to stick to https, on every subdomain
+    # too, so a sibling served over http can't plant cookies for this one. Redirecting http to
+    # https is the proxy's job: healthchecks and the LAN use plain http (by IP, which HSTS never
+    # covers). Not preloaded: that's a commitment for the whole domain, the project's to make.
+    https = env.bool("HTTPS", default=not debug)
+    values.update(
+        SESSION_COOKIE_SECURE=https,
+        CSRF_COOKIE_SECURE=https,
+        SECURE_HSTS_SECONDS=60 * 60 * 24 * 365 if https else 0,
+        SECURE_HSTS_INCLUDE_SUBDOMAINS=https,
+    )
+    if https and env.int("NUM_PROXIES", default=0):
+        # Only trust the proxy's word that the request came over https when there is one.
+        values["SECURE_PROXY_SSL_HEADER"] = ("HTTP_X_FORWARDED_PROTO", "https")
     return values
 
 
