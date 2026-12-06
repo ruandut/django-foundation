@@ -523,7 +523,7 @@ provides-extras = ["s3"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "moto", extras = ["s3"], specifier = ">=5.2.5" },
+    { name = "moto", extras = ["s3"], specifier = ">=5.2.6" },
     { name = "pytest", specifier = ">=9.1.1" },
     { name = "pytest-django", specifier = ">=4.14.0" },
     { name = "ruff", specifier = ">=0.17.2" },
