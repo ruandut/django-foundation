@@ -15,7 +15,7 @@ Postgres, with no Redis.
 ## Installing
 
 ```bash
-uv add "django-foundation @ https://github.com/ruandut/django-foundation/archive/refs/tags/v0.4.0.tar.gz"
+uv add "django-foundation @ https://github.com/ruandut/django-foundation/archive/refs/tags/v0.4.1.tar.gz"
 ```
 
 Releases are listed on the repository's Releases page. A release tarball needs no `git` in the
@@ -260,7 +260,7 @@ Each version starts with its **Upgrade steps**: what a project changes when it m
 version ("none" when nothing). Do them for every version after yours, oldest first. The same
 notes open each version's GitHub Release.
 
-### Unreleased
+### 0.4.1
 
 **Upgrade steps:** none.
 
