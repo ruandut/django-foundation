@@ -3,8 +3,9 @@
     python3 scripts/release_notes.py 0.4.0 owner/repo > notes.md
 
 Relative links become links to the tagged files, since a release page has nothing to resolve
-them against. Fails when the README has no section for the version, or the section has no
-**Upgrade steps**, so a release can't go out without saying what projects must do.
+them against. Wrapped lines are joined back up: a release page breaks the line at every
+newline, where the README doesn't. Fails when the README has no section for the version, or the
+section has no **Upgrade steps**, so a release can't go out without saying what projects must do.
 """
 
 import re
@@ -13,6 +14,9 @@ from pathlib import Path
 
 README = Path(__file__).resolve().parent.parent / "README.md"
 STEPS = "**Upgrade steps"
+# A line starting with one of these begins a block (list item, heading, table, quote, fence)
+# rather than carrying on the one above.
+BLOCK = re.compile(r"(?:[-*+] |\d+\. |#|\||>|```)")
 
 
 def sections(readme: str) -> dict[str, str]:
@@ -30,13 +34,36 @@ def absolute_links(text: str, repo: str, tag: str) -> str:
     )
 
 
+def unwrap(text: str) -> str:
+    """Joins each wrapped paragraph or list item onto one line. Code blocks stay as they are."""
+    lines: list[str] = []
+    fenced = False
+    for line in text.split("\n"):
+        stripped = line.strip()
+        carries_on = (
+            not fenced
+            and stripped
+            and not BLOCK.match(stripped)
+            and lines
+            and lines[-1].strip()
+            and not re.match(r"(?:#|\||```)", lines[-1].strip())
+        )
+        if carries_on:
+            lines[-1] = f"{lines[-1].rstrip()} {stripped}"
+        else:
+            lines.append(line)
+        if stripped.startswith("```"):
+            fenced = not fenced
+    return "\n".join(lines)
+
+
 def notes(readme: str, version: str, repo: str) -> str:
     body = sections(readme).get(version)
     if body is None:
         raise LookupError(f'README.md has no "### {version}" under "## Release notes".')
     if STEPS not in body:
         raise LookupError(f"README.md's notes for {version} have no {STEPS}** list.")
-    return absolute_links(body, repo, f"v{version}")
+    return unwrap(absolute_links(body, repo, f"v{version}"))
 
 
 def main(argv: list[str]) -> int:
