@@ -15,7 +15,7 @@ Postgres, with no Redis.
 ## Installing
 
 ```bash
-uv add "django-foundation @ https://github.com/ruandut/django-foundation/archive/refs/tags/v0.4.1.tar.gz"
+uv add "django-foundation @ https://github.com/ruandut/django-foundation/archive/refs/tags/v0.4.2.tar.gz"
 ```
 
 Releases are listed on the repository's Releases page. A release tarball needs no `git` in the
@@ -107,6 +107,9 @@ Every page gets a Content Security Policy, Permissions-Policy, `X-Frame-Options:
 `Cross-Origin-Opener-Policy: same-origin`, in debug too, so a policy violation shows up before
 production. They come from Django's `SecurityMiddleware` and `foundation.SECURITY_MIDDLEWARE`
 (which includes Django's `XFrameOptionsMiddleware`; listing that as well does no harm).
+Permissions-Policy turns off the camera, microphone, location, payments and other browser
+features the app doesn't use, and allows security keys and passkeys on the site's own pages
+only.
 
 Unless `DEBUG` is on, the session and CSRF cookies are also https-only and browsers get
 `Strict-Transport-Security: max-age=31536000; includeSubDomains`. `HTTPS` overrides that either
@@ -260,12 +263,16 @@ Each version starts with its **Upgrade steps**: what a project changes when it m
 version ("none" when nothing). Do them for every version after yours, oldest first. The same
 notes open each version's GitHub Release.
 
-### Unreleased
+### 0.4.2
 
 **Upgrade steps:** none.
 
 **What changed**
 
+- Security keys and passkeys work on pages served through Django. The Permissions-Policy
+  header sent `publickey-credentials-get=()`, which made browsers refuse to sign in with one;
+  it now allows them, and creating them, on the site's own pages (`=(self)`), not in frames
+  from elsewhere.
 - A GitHub Release's notes no longer break lines mid-sentence where the README wraps them.
 
 ### 0.4.1
