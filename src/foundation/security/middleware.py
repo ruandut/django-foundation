@@ -1,24 +1,25 @@
 class PermissionsPolicyMiddleware:
     """Turns off browser features the app never uses, so injected content can't ask for them."""
 
-    POLICY = ", ".join(
-        f"{feature}=()"
-        for feature in (
-            "accelerometer",
-            "autoplay",
-            "camera",
-            "display-capture",
-            "geolocation",
-            "gyroscope",
-            "magnetometer",
-            "microphone",
-            "midi",
-            "payment",
-            "publickey-credentials-get",
-            "usb",
-            "xr-spatial-tracking",
-        )
+    OFF = (
+        "accelerometer",
+        "autoplay",
+        "camera",
+        "display-capture",
+        "geolocation",
+        "gyroscope",
+        "magnetometer",
+        "microphone",
+        "midi",
+        "payment",
+        "usb",
+        "xr-spatial-tracking",
     )
+    # Security keys and passkeys (foundation.mfa): adding one calls navigator.credentials.create()
+    # and signing in with one calls .get(). Allowed for the site's own pages, not for frames
+    # from elsewhere.
+    SELF = ("publickey-credentials-create", "publickey-credentials-get")
+    POLICY = ", ".join([*(f"{f}=()" for f in OFF), *(f"{f}=(self)" for f in SELF)])
 
     def __init__(self, get_response):
         self.get_response = get_response

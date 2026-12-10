@@ -307,6 +307,15 @@ def test_api_responses_carry_the_security_headers(db, client):
     _assert_hardened(client.get("/api/health/"))
 
 
+def test_security_keys_and_passkeys_are_allowed_on_the_sites_own_pages(db, client):
+    # =() would make the browser refuse navigator.credentials.get(), and with it signing in
+    # with a security key or passkey (foundation.mfa).
+    policy = [p.strip() for p in client.get("/admin/login/")["Permissions-Policy"].split(",")]
+    assert "publickey-credentials-get=(self)" in policy
+    assert "publickey-credentials-create=(self)" in policy
+    assert "publickey-credentials-get=()" not in policy
+
+
 def test_the_admin_carries_the_security_headers(db, client):
     _assert_hardened(client.get("/admin/login/"))
 
