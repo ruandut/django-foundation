@@ -14,12 +14,15 @@ import altcha
 import pytest
 from django.contrib.auth import get_user_model
 from django.contrib.staticfiles import finders
+from django.core import checks
 from django.core.cache import cache, caches
+from django.test import override_settings
 from rest_framework.test import APIClient
 from rest_framework.throttling import SimpleRateThrottle
 
 from foundation import settings as foundation
 from foundation.security import captcha
+from foundation.security.apps import check_middleware
 
 LOGIN = "/api/auth/token/"
 CHALLENGE = "/api/auth/captcha/"
@@ -308,10 +311,111 @@ def test_the_admin_carries_the_security_headers(db, client):
     _assert_hardened(client.get("/admin/login/"))
 
 
-def test_https_mode_hardens_cookies_and_sends_hsts(db, client, settings):
-    settings.SECURE_HSTS_SECONDS = 31536000
-    res = client.get("/api/health/", secure=True)
-    assert res["Strict-Transport-Security"].startswith("max-age=31536000")
+# --- 0017: secure by default ----------------------------------------------------------------
+
+
+def _apply(settings, values):
+    for name, value in values.items():
+        setattr(settings, name, value)
+
+
+def _ids(**overrides):
+    with override_settings(**overrides):
+        return {message.id for message in checks.run_checks()}
+
+
+def test_at_0017_01_deployed_every_header_and_secure_cookies_are_on(db, client, settings):
+    _apply(settings, foundation.security(_Env(ALTCHA_HMAC_KEY="k"), debug=False))
+    res = client.get("/admin/login/", secure=True)
+    _assert_hardened(res)
+    assert res["Strict-Transport-Security"] == "max-age=31536000; includeSubDomains"
+    assert res.cookies["csrftoken"]["secure"]
+
+
+def test_at_0017_02_in_debug_cookies_work_over_http_but_the_headers_stay(db, client, settings):
+    _apply(settings, foundation.security(_Env(ALTCHA_HMAC_KEY="k"), debug=True))
+    res = client.get("/admin/login/")
+    _assert_hardened(res)
+    assert "Strict-Transport-Security" not in res
+    assert not res.cookies["csrftoken"]["secure"]
+    # Not even over https: a dev server mustn't pin the browser to https.
+    assert "Strict-Transport-Security" not in client.get("/api/health/", secure=True)
+
+
+def test_at_0017_03_https_overrides_debug_either_way():
+    off = foundation.security(_Env(ALTCHA_HMAC_KEY="k", HTTPS="false"), debug=False)
+    assert not off["SESSION_COOKIE_SECURE"] and not off["CSRF_COOKIE_SECURE"]
+    assert off["SECURE_HSTS_SECONDS"] == 0
+    on = foundation.security(_Env(ALTCHA_HMAC_KEY="k", HTTPS="true"), debug=True)
+    assert on["SESSION_COOKIE_SECURE"] and on["CSRF_COOKIE_SECURE"]
+    assert on["SECURE_HSTS_SECONDS"] == 60 * 60 * 24 * 365
+    # Left out, debug is off: secure.
+    assert foundation.security(_Env(ALTCHA_HMAC_KEY="k"))["SESSION_COOKIE_SECURE"]
+
+
+def test_at_0017_04_hsts_covers_subdomains_but_isnt_preloaded():
+    values = foundation.security(_Env(ALTCHA_HMAC_KEY="k"))
+    assert values["SECURE_HSTS_INCLUDE_SUBDOMAINS"] is True
+    assert "SECURE_HSTS_PRELOAD" not in values
+
+
+def test_at_0017_05_the_proxy_header_is_trusted_only_behind_a_proxy():
+    direct = foundation.security(_Env(ALTCHA_HMAC_KEY="k"))
+    assert "SECURE_PROXY_SSL_HEADER" not in direct
+    proxied = foundation.security(_Env(ALTCHA_HMAC_KEY="k", NUM_PROXIES="1"))
+    assert proxied["SECURE_PROXY_SSL_HEADER"] == ("HTTP_X_FORWARDED_PROTO", "https")
+    # Not in debug, where nothing claims https.
+    debug = foundation.security(_Env(ALTCHA_HMAC_KEY="k", NUM_PROXIES="1"), debug=True)
+    assert "SECURE_PROXY_SSL_HEADER" not in debug
+
+
+def test_at_0017_06_x_frame_options_comes_with_security_middleware(db, client, settings):
+    clickjacking = "django.middleware.clickjacking.XFrameOptionsMiddleware"
+    assert clickjacking in foundation.SECURITY_MIDDLEWARE
+    assert settings.MIDDLEWARE.count(clickjacking) == 1  # the test project doesn't list it
+    assert client.get("/api/health/")["X-Frame-Options"] == "DENY"
+
+
+def test_at_0017_07_a_missing_security_middleware_is_reported(settings):
+    assert "foundation.E005" not in _ids()
+    without = [m for m in settings.MIDDLEWARE if m not in foundation.SECURITY_MIDDLEWARE]
+    with override_settings(MIDDLEWARE=without):
+        [error] = check_middleware(None)
+    assert error.id == "foundation.E005" and error.level == checks.ERROR
+    assert all(name in error.msg for name in foundation.SECURITY_MIDDLEWARE)
+    assert "foundation.E005" in _ids(MIDDLEWARE=settings.MIDDLEWARE[1:])  # no SecurityMiddleware
+
+
+def test_at_0017_08_leaving_out_securitys_settings_is_reported(settings):
+    assert "foundation.E004" not in _ids()
+    del settings.CAPTCHA_MIN_SECONDS
+    assert "foundation.E004" in _ids()
+
+
+def test_at_0017_09_security_middleware_below_whitenoise_is_reported(settings):
+    whitenoise = "whitenoise.middleware.WhiteNoiseMiddleware"
+    above = [settings.MIDDLEWARE[0], whitenoise, *settings.MIDDLEWARE[1:]]
+    assert "foundation.W006" in _ids(MIDDLEWARE=above)
+    below = [settings.MIDDLEWARE[0], *foundation.SECURITY_MIDDLEWARE, whitenoise]
+    assert "foundation.W006" not in _ids(MIDDLEWARE=below)
+
+
+def test_at_0017_10_an_https_site_with_no_trusted_proxy_header_is_reported():
+    https = {"DEBUG": False, "SECURE_HSTS_SECONDS": 31536000}
+    assert "foundation.W007" in _ids(**https, SECURE_PROXY_SSL_HEADER=None)
+    trusted = ("HTTP_X_FORWARDED_PROTO", "https")
+    assert "foundation.W007" not in _ids(**https, SECURE_PROXY_SSL_HEADER=trusted)
+    assert "foundation.W007" not in _ids(DEBUG=True, SECURE_HSTS_SECONDS=31536000)
+    assert "foundation.W007" not in _ids(DEBUG=False, SECURE_HSTS_SECONDS=0)
+
+
+def test_at_0017_11_debug_with_https_only_cookies_is_reported():
+    # security() left without debug=DEBUG in a project whose DEBUG is on.
+    forgot = foundation.security(_Env(ALTCHA_HMAC_KEY="k"))
+    assert "foundation.W008" in _ids(DEBUG=True, **forgot)
+    passed = foundation.security(_Env(ALTCHA_HMAC_KEY="k"), debug=True)
+    assert "foundation.W008" not in _ids(DEBUG=True, **passed)
+    assert "foundation.W008" not in _ids(DEBUG=False, **forgot)
 
 
 # --- views and settings helpers ------------------------------------------------------------
@@ -364,15 +468,6 @@ def test_the_csp_can_be_extended():
     )["SECURE_CSP"]
     assert csp["img-src"].count("data:") == 1
     assert "https://tiles.example.com" in csp["img-src"]
-
-
-def test_https_trusts_the_proxy_header_only_behind_a_proxy():
-    direct = foundation.security(_Env(ALTCHA_HMAC_KEY="k", HTTPS="true"))
-    assert direct["SECURE_HSTS_SECONDS"] and direct["SESSION_COOKIE_SECURE"]
-    assert "SECURE_PROXY_SSL_HEADER" not in direct
-    proxied = foundation.security(_Env(ALTCHA_HMAC_KEY="k", HTTPS="true", NUM_PROXIES="1"))
-    assert proxied["SECURE_PROXY_SSL_HEADER"] == ("HTTP_X_FORWARDED_PROTO", "https")
-    assert "SECURE_HSTS_SECONDS" not in foundation.security(_Env(ALTCHA_HMAC_KEY="k"))
 
 
 def test_the_browsable_api_is_only_on_in_debug():

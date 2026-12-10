@@ -1,8 +1,8 @@
 name: Release
 
 # After CI passes on main: if pyproject.toml's version has no tag yet, build the package, tag
-# that commit vX.Y.Z and publish a GitHub Release with the wheel and sdist. Merges that don't
-# change the version release nothing. A version like 0.3.0rc1 is marked as a pre-release.
+# that commit vX.Y.Z and publish a GitHub Release with the wheel and sdist, its notes taken from
+# the README (scripts/release_notes.py). Merges that don't change the version release nothing. A version like 0.3.0rc1 is marked as a pre-release.
 #
 # "Run workflow" on main retries main's last commit, e.g. after `gh release create` failed. It
 # releases only if that version hasn't been released.
@@ -70,6 +70,14 @@ jobs:
         if: steps.version.outputs.new == 'true'
         run: uv build
 
+      # The README's notes for this version, upgrade steps first, then GitHub's list of merged
+      # pull requests. Fails before tagging when the README has none.
+      - name: Release notes
+        if: steps.version.outputs.new == 'true'
+        run: |
+          python3 scripts/release_notes.py "${{ steps.version.outputs.version }}" \
+            "$GITHUB_REPOSITORY" > "$RUNNER_TEMP/notes.md"
+
       - name: Tag and publish the release
         if: steps.version.outputs.new == 'true'
         run: |
@@ -78,5 +86,6 @@ jobs:
           gh release create "${{ steps.version.outputs.tag }}" dist/* \
             --target "$SHA" \
             --title "${{ steps.version.outputs.tag }}" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
             --generate-notes \
             "${flags[@]}"
