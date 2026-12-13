@@ -12,13 +12,13 @@ dependencies = [
     "django-environ>=0.14.0",
     "djangorestframework>=3.18.3",
     "djangorestframework-simplejwt>=5.5.1",
-    "hatchet-sdk>=2.0.2,<3",
+    "hatchet-sdk>=2.0.3,<3",
     "psycopg[binary]>=3.3.6",
 ]
 
 [project.optional-dependencies]
 # Backups to Amazon S3 (or an S3-compatible service).
-s3 = ["boto3>=1.44.18"]
+s3 = ["boto3>=1.44.22"]
 
 [dependency-groups]
 dev = [
