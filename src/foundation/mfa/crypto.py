@@ -1,25 +1,14 @@
 """Encryption for the 2FA secrets allauth.mfa keeps in the database (TOTP keys, recovery-code
-seeds), and for setup state parked in the cache. Fernet, with settings.MFA_ENCRYPTION_KEYS: the
-first key encrypts, any of them decrypts, so keys can be rotated."""
+seeds), and for setup state parked in the cache: foundation.crypto with MFA_ENCRYPTION_KEYS."""
 
-from functools import cache
-
-from cryptography.fernet import Fernet, MultiFernet
 from django.conf import settings
 
-
-@cache
-def _fernet(keys: tuple[str, ...]) -> MultiFernet:
-    return MultiFernet([Fernet(key) for key in keys])
-
-
-def _current() -> MultiFernet:
-    return _fernet(tuple(settings.MFA_ENCRYPTION_KEYS))
+from foundation import crypto
 
 
 def encrypt(text: str) -> str:
-    return _current().encrypt(text.encode()).decode()
+    return crypto.encrypt(text, settings.MFA_ENCRYPTION_KEYS)
 
 
 def decrypt(token: str) -> str:
-    return _current().decrypt(token.encode()).decode()
+    return crypto.decrypt(token, settings.MFA_ENCRYPTION_KEYS)

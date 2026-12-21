@@ -172,26 +172,32 @@ def rest_framework(env, *, debug: bool = False, rates: dict | None = None) -> di
     return values
 
 
-def mfa(env, *, issuer: str) -> dict:
-    """Two-factor sign-in settings (foundation.mfa, on allauth.mfa). `issuer` is the name people
-    see in their authenticator app and when their browser asks for a security key."""
-    keys = [k.strip() for k in env("MFA_ENCRYPTION_KEY", default="").split(",") if k.strip()]
-    if not keys:
-        raise ImproperlyConfigured(
-            "Set MFA_ENCRYPTION_KEY: python -c 'from cryptography.fernet import Fernet; "
-            "print(Fernet.generate_key().decode())'"
-        )
+def encryption_keys(env, name: str) -> list[str]:
+    """The Fernet keys in the variable `name`, comma-separated, for foundation.crypto. Give each
+    kind of secret its own variable, so rotating one leaves the others alone."""
     from cryptography.fernet import Fernet
 
+    keys = [k.strip() for k in env(name, default="").split(",") if k.strip()]
+    if not keys:
+        raise ImproperlyConfigured(
+            f"Set {name}: python -c 'from cryptography.fernet import Fernet; "
+            "print(Fernet.generate_key().decode())'"
+        )
     for key in keys:
         try:
             Fernet(key)
         except ValueError as error:
-            raise ImproperlyConfigured("MFA_ENCRYPTION_KEY isn't a Fernet key.") from error
+            raise ImproperlyConfigured(f"{name} isn't a Fernet key.") from error
+    return keys
+
+
+def mfa(env, *, issuer: str) -> dict:
+    """Two-factor sign-in settings (foundation.mfa, on allauth.mfa). `issuer` is the name people
+    see in their authenticator app and when their browser asks for a security key."""
     return {
         # TOTP keys and recovery-code seeds are encrypted with these (foundation.mfa.crypto).
         # Put a new key first to rotate; keep the old ones after it until nothing uses them.
-        "MFA_ENCRYPTION_KEYS": keys,
+        "MFA_ENCRYPTION_KEYS": encryption_keys(env, "MFA_ENCRYPTION_KEY"),
         "MFA_ADAPTER": "foundation.mfa.adapter.MFAAdapter",
         "MFA_SUPPORTED_TYPES": ["totp", "recovery_codes", "webauthn"],
         "MFA_TOTP_ISSUER": issuer,
