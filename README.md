@@ -189,6 +189,24 @@ with the password). The Django admin's login gets an "Authentication code" field
 recovery codes. A superuser turns off someone's 2FA by deleting their rows under MFA →
 Authenticators in admin.
 
+### Encrypting stored secrets
+
+For secrets a project keeps in its own tables, such as another service's tokens, with a key of
+their own (made like `MFA_ENCRYPTION_KEY`, and rotated the same way):
+
+```python
+# settings.py: refuses to start when the variable is missing or isn't a Fernet key
+CREDENTIALS_ENCRYPTION_KEYS = foundation.encryption_keys(env, "CREDENTIALS_ENCRYPTION_KEY")
+
+# where the secret is stored and read
+from foundation import crypto
+
+stored = crypto.encrypt(token, settings.CREDENTIALS_ENCRYPTION_KEYS)
+token = crypto.decrypt(stored, settings.CREDENTIALS_ENCRYPTION_KEYS)
+```
+
+`decrypt` raises `cryptography.fernet.InvalidToken` when none of the keys fits.
+
 ### Backups in production
 
 The image needs `pg_dump` and `pg_restore` at least as new as the Postgres server, and
@@ -274,6 +292,16 @@ first by pinning it. Never move or delete a published `v*` tag: projects pin the
 Each version starts with its **Upgrade steps**: what a project changes when it moves to that
 version ("none" when nothing). Do them for every version after yours, oldest first. The same
 notes open each version's GitHub Release.
+
+### Unreleased
+
+**Upgrade steps:** none.
+
+**What changed**
+
+- New `foundation.crypto` and `foundation.encryption_keys(env, name)`, to encrypt a project's own
+  stored secrets under their own key. Two-factor sign-in uses them too; its key and the secrets
+  already stored stay as they are.
 
 ### 0.5.0
 
