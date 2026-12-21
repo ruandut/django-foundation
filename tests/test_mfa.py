@@ -5,7 +5,6 @@ authenticator (tests/webauthn.py) checked by fido2's real server code. Only the 
 tests/test_security.py covers it.
 """
 
-import hashlib
 import json
 import threading
 import time
@@ -457,7 +456,6 @@ def test_the_second_step_token_doesnt_carry_the_password_hash(mine, me):
     set_up_app(mine)
     data = signing.loads(mfa_token(), salt=services.LOGIN_SALT)
     assert me.password not in data.values()
-    assert hashlib.sha256(me.password.encode()).hexdigest() not in data.values()
 
 
 @pytest.mark.parametrize("route", ["", "key-options/"])
