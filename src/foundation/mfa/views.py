@@ -11,13 +11,14 @@ from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 
-from foundation.security.throttling import AuthThrottle, with_defaults
+from foundation.security.body import fields
+from foundation.security.throttling import AuthThrottle, ExactLimit, with_defaults
 
 from . import services
 from .services import Refused
 
 
-class MFAThrottle(UserRateThrottle):
+class MFAThrottle(ExactLimit, UserRateThrottle):
     """Per account, on the changes that check the password."""
 
     scope = "mfa"
@@ -155,7 +156,7 @@ class SecondStepView(APIView):
 class LoginKeyOptionsView(SecondStepView):
     def post(self, request):
         try:
-            step = services.pending(request.data.get("mfa_token"))
+            step = services.pending(fields(request).get("mfa_token"))
             with context.request_context(request):
                 return Response(services.login_key_options(step))
         except Refused as error:
@@ -165,12 +166,13 @@ class LoginKeyOptionsView(SecondStepView):
 class LoginView(SecondStepView):
     def post(self, request):
         try:
-            step = services.pending(request.data.get("mfa_token"))
-            if request.data.get("credential"):
+            data = fields(request)
+            step = services.pending(data.get("mfa_token"))
+            if data.get("credential"):
                 with context.request_context(request):
-                    tokens = services.finish_with_key(step, request.data["credential"])
+                    tokens = services.finish_with_key(step, data["credential"])
             else:
-                tokens = services.finish_with_code(step, str(request.data.get("code", "")))
+                tokens = services.finish_with_code(step, str(data.get("code", "")))
         except Refused as error:
             return refused(error)
         return Response(tokens)
