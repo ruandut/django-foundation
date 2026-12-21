@@ -27,6 +27,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import AllowAny
 from rest_framework.views import APIView
 
+from .body import fields
 from .throttling import CaptchaThrottle, with_defaults
 
 ISSUED_PARAM = "issued"
@@ -88,9 +89,11 @@ def check(payload: str | None) -> None:
 
 
 def verify(request) -> None:
-    """DRF flavour of `check`: errors come back as 400 {"altcha": ["…"]}."""
+    """DRF flavour of `check`: errors come back as 400 {"altcha": ["…"]}, and a body that isn't
+    an object as 400 {"detail": "…"}, captcha on or off."""
+    payload = fields(request).get("altcha")
     try:
-        check(request.data.get("altcha"))
+        check(payload)
     except DjangoValidationError as e:
         raise ValidationError({"altcha": e.messages}) from e
 

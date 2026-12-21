@@ -25,6 +25,7 @@ from django.contrib.auth.models import update_last_login
 from django.core import signing
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
+from django.utils.crypto import constant_time_compare, salted_hmac
 from django.utils.module_loading import import_string
 from fido2.webauthn import ResidentKeyRequirement, UserVerificationRequirement
 from rest_framework_simplejwt.settings import api_settings as jwt_settings
@@ -211,19 +212,29 @@ class Pending:
 
 def second_step(user) -> dict:
     """What the login endpoint answers instead of tokens for someone with 2FA."""
-    token = signing.dumps({"u": user.pk, "n": secrets.token_urlsafe(16)}, salt=LOGIN_SALT)
+    data = {"u": user.pk, "n": secrets.token_urlsafe(16), "p": _password_mark(user)}
+    token = signing.dumps(data, salt=LOGIN_SALT)
     return {"mfa_required": True, "mfa_token": token, "methods": methods(user)}
 
 
-def pending(token: str) -> Pending:
+def _password_mark(user) -> str:
+    """Changes with the password. Keyed, because anyone holding the token can read it."""
+    return salted_hmac(LOGIN_SALT, user.password, algorithm="sha256").hexdigest()
+
+
+def pending(token) -> Pending:
     from django.contrib.auth import get_user_model
 
+    if not isinstance(token, str):
+        raise Refused(EXPIRED, "expired")
     try:
-        data = signing.loads(token or "", salt=LOGIN_SALT, max_age=settings.MFA_LOGIN_TIMEOUT)
+        data = signing.loads(token, salt=LOGIN_SALT, max_age=settings.MFA_LOGIN_TIMEOUT)
     except signing.BadSignature as error:  # also SignatureExpired
         raise Refused(EXPIRED, "expired") from error
     user = get_user_model().objects.filter(pk=data["u"], is_active=True).first()
     if user is None or cache.get(_spent_key(data["n"])):
+        raise Refused(EXPIRED, "expired")
+    if not constant_time_compare(data.get("p", ""), _password_mark(user)):
         raise Refused(EXPIRED, "expired")
     _raise_if_locked(user)
     return Pending(user, data["n"])

@@ -5,7 +5,11 @@ authenticator (tests/webauthn.py) checked by fido2's real server code. Only the 
 tests/test_security.py covers it.
 """
 
+import hashlib
+import json
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from allauth.mfa.models import Authenticator
@@ -19,7 +23,7 @@ from rest_framework.test import APIClient
 from rest_framework.throttling import SimpleRateThrottle
 
 from foundation import settings as foundation
-from foundation.mfa import crypto
+from foundation.mfa import crypto, services
 from tests.conftest import TEST_PASSWORD, make_user
 from tests.webauthn import SoftKey
 
@@ -427,6 +431,58 @@ def test_at_0016_19_the_second_step_token_expires_and_cant_be_forged(mine, monke
     monkeypatch.setattr(signing.time, "time", lambda: real() + 301)
     res = second_step(token, code=code(secret))
     assert res.status_code == 400 and res.json()["code"] == "expired"
+
+
+def test_changing_the_password_ends_a_sign_in_under_way(mine, me):
+    secret, _ = set_up_app(mine)
+    key, _ = add_key(mine, "Key")
+    token = mfa_token()
+    options = APIClient().post(SECOND_STEP + "key-options/", {"mfa_token": token}, format="json")
+
+    me.set_password("a-new-one")
+    me.save()
+
+    tries = [
+        second_step(token, code=code(secret, step=1)),
+        second_step(token, credential=key.get(options.json())),
+        APIClient().post(SECOND_STEP + "key-options/", {"mfa_token": token}, format="json"),
+    ]
+    assert [(res.status_code, res.json().get("code")) for res in tries] == [(400, "expired")] * 3
+
+    fresh = sign_in(password="a-new-one").json()["mfa_token"]
+    assert "access" in second_step(fresh, code=code(secret, step=1)).json()
+
+
+def test_the_second_step_token_doesnt_carry_the_password_hash(mine, me):
+    set_up_app(mine)
+    data = signing.loads(mfa_token(), salt=services.LOGIN_SALT)
+    assert me.password not in data.values()
+    assert hashlib.sha256(me.password.encode()).hexdigest() not in data.values()
+
+
+@pytest.mark.parametrize("route", ["", "key-options/"])
+@pytest.mark.parametrize("body", [[], "x", 1, {"mfa_token": 5}, {"mfa_token": ["x"]}])
+def test_the_second_step_rejects_a_body_it_cant_read(db, route, body):
+    res = APIClient().post(SECOND_STEP + route, json.dumps(body), content_type="application/json")
+    assert res.status_code == 400
+
+
+@pytest.mark.django_db(transaction=True)
+def test_password_checks_sent_together_are_all_counted(me, monkeypatch):
+    _rate(monkeypatch, mfa="3/min")
+    together = threading.Barrier(12)
+
+    def ask(_):
+        try:
+            connection.ensure_connection()
+            together.wait(timeout=10)
+            return client_for(me).post(MFA + "recovery-codes/", {"password": "wrong"}).status_code
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(12) as pool:
+        codes = sorted(pool.map(ask, range(12)))
+    assert codes == [400] * 3 + [429] * 9
 
 
 def test_at_0016_20_the_django_admin_login_asks_for_my_code(db, client):

@@ -100,6 +100,18 @@ Other views worth protecting take the `CaptchaProtected` mixin
 (`foundation.security.views`), or call `foundation.security.captcha.verify(request)` and list
 `with_defaults(AuthThrottle)` as their throttles.
 
+DRF's throttles read their count and then write it, so requests sent together can all pass.
+The package's own limits lock the count in Postgres first. For a limit of your own that has
+to hold exactly, mix `ExactLimit` in before the DRF throttle:
+
+```python
+from foundation.security.throttling import ExactLimit
+
+
+class ResetThrottle(ExactLimit, UserRateThrottle):
+    scope = "reset"
+```
+
 ### Security headers
 
 Every page gets a Content Security Policy, Permissions-Policy, `X-Frame-Options: DENY`,
@@ -171,8 +183,8 @@ Signing in: for someone with 2FA, `POST /api/auth/token/` answers
 instead of tokens. Ask for a code (app or recovery), or for a key via
 `POST api/auth/mfa/login/key-options/ {mfa_token}` and `navigator.credentials.get`; then
 `POST api/auth/mfa/login/` with `{mfa_token, code}` or `{mfa_token, credential}` for
-`{access, refresh}`. The token lasts 5 minutes and works once; 5 wrong tries lock that
-account's second step for 15 minutes (403 `{"code": "locked"}`; `"expired"` means start again
+`{access, refresh}`. The token lasts 5 minutes, works once and dies if the password
+changes; 5 wrong tries lock that account's second step for 15 minutes (403 `{"code": "locked"}`; `"expired"` means start again
 with the password). The Django admin's login gets an "Authentication code" field for app or
 recovery codes. A superuser turns off someone's 2FA by deleting their rows under MFA →
 Authenticators in admin.
@@ -262,6 +274,24 @@ first by pinning it. Never move or delete a published `v*` tag: projects pin the
 Each version starts with its **Upgrade steps**: what a project changes when it moves to that
 version ("none" when nothing). Do them for every version after yours, oldest first. The same
 notes open each version's GitHub Release.
+
+### Unreleased
+
+**Upgrade steps:** none. Someone between the password and the second factor during the deploy
+starts again with their password. A project with its own lock around a throttle can drop it for
+`foundation.security.throttling.ExactLimit`.
+
+**What changed**
+
+- Changing a password ends any sign-in waiting for its second factor: the token from the
+  password step is refused as `"expired"`. Before, someone who had passed that step with the old
+  password could still finish, given a valid second factor.
+- The per-IP limits on the sign-in and captcha routes (`AuthThrottle`, `CaptchaThrottle`, and
+  anything built on `IPRateThrottle`), and the per-account one on 2FA changes, hold when
+  requests are sent together.
+- New `foundation.security.throttling.ExactLimit`, which does the same for a project's throttles.
+- A JSON body that isn't an object, such as `[]`, gets a 400 from the captcha check and the
+  second step of signing in instead of a 500, and so does an `mfa_token` that isn't a string.
 
 ### 0.4.2
 

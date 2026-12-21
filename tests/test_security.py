@@ -7,7 +7,9 @@ HMAC key, salt and replay store are exercised end to end; only the clock is move
 import base64
 import json
 import re
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import altcha
@@ -16,6 +18,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.staticfiles import finders
 from django.core import checks
 from django.core.cache import cache, caches
+from django.db import connection
 from django.test import override_settings
 from rest_framework.test import APIClient
 from rest_framework.throttling import SimpleRateThrottle
@@ -162,6 +165,14 @@ def test_junk_payloads_are_rejected(user, later, junk):
     assert login(junk).status_code == 400
 
 
+@pytest.mark.parametrize("captcha_on", [True, False])
+@pytest.mark.parametrize("body", [[], ["altcha"], "altcha", 1, None])
+def test_a_body_that_isnt_an_object_is_rejected(user, settings, captcha_on, body):
+    settings.ALTCHA_VERIFICATION_ENABLED = captcha_on
+    res = APIClient().post(LOGIN, json.dumps(body), content_type="application/json")
+    assert res.status_code == 400
+
+
 def test_captcha_enabled_false_skips_it(user, settings):
     settings.ALTCHA_VERIFICATION_ENABLED = False
     assert login().status_code == 200
@@ -260,6 +271,24 @@ def test_login_is_limited_per_ip(user, settings, monkeypatch):
     # ...and X-Forwarded-For isn't trusted unless NUM_PROXIES says so.
     spoofed = APIClient(HTTP_X_FORWARDED_FOR="203.0.113.9")
     assert login(client=spoofed).status_code == 429
+
+
+@pytest.mark.django_db(transaction=True)
+def test_requests_sent_together_are_all_counted(monkeypatch):
+    _rate(monkeypatch, captcha="3/min")
+    together = threading.Barrier(12)
+
+    def ask(_):
+        try:
+            connection.ensure_connection()
+            together.wait(timeout=10)
+            return APIClient().get(CHALLENGE).status_code
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(12) as pool:
+        codes = sorted(pool.map(ask, range(12)))
+    assert codes == [200] * 3 + [429] * 9
 
 
 def test_signed_in_requests_are_limited_per_account(api, monkeypatch):
