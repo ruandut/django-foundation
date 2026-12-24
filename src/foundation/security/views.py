@@ -12,7 +12,7 @@ from rest_framework_simplejwt.settings import api_settings
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenViewBase
 
 from . import captcha, services, tokens
-from .throttling import AuthThrottle, with_defaults
+from .throttling import AuthThrottle, RefreshThrottle, with_defaults
 
 
 class CaptchaProtected:
@@ -58,7 +58,8 @@ class CookieView:
 
     authentication_classes = ()
     permission_classes = (AllowAny,)
-    throttle_classes = with_defaults(AuthThrottle)
+    # Not AuthThrottle: page loads and tabs refreshing mustn't use up sign-in attempts.
+    throttle_classes = with_defaults(RefreshThrottle)
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)

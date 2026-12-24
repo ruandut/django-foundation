@@ -154,6 +154,7 @@ and without it Django sees every request as http and sends no HSTS.
 | `foundation.E010` | `SIMPLE_JWT`'s `ROTATE_REFRESH_TOKENS` or `BLACKLIST_AFTER_ROTATION` is off |
 | `foundation.W011` | `TOKEN_REFRESH_SERIALIZER` isn't `foundation.security.tokens.RefreshSerializer` (or a subclass), so reuse isn't caught |
 | `foundation.E012` | `foundation.tokens(...)`'s settings (`REFRESH_COOKIE`, ...) aren't applied |
+| `foundation.E013` | `DEFAULT_THROTTLE_RATES` has no rate for `auth`, `refresh` or `captcha`: merge `foundation.rest_framework(...)` |
 
 ### Sign-in tokens
 
@@ -171,7 +172,9 @@ the session cookie is (`HTTPS`, else on unless in debug).
 | `POST token/logout/` | blacklists the cookie's token and clears the cookie; always 204 |
 
 Both need an `X-Requested-With` header (`TOKEN_CSRF_HEADER`), and an `Origin`, when sent, of
-the site itself or one of `CSRF_TRUSTED_ORIGINS`; otherwise 403. Neither looks at a bearer
+the site itself or one of `CSRF_TRUSTED_ORIGINS`; otherwise 403. They share a per-IP limit of
+their own, `THROTTLE_REFRESH` (60/min), apart from signing in's `THROTTLE_AUTH`, so page loads
+and open tabs never use up anyone's sign-in attempts at the same address. Neither looks at a bearer
 token. A refresh's 401 has a `code`:
 
 - `token_rotated`: the token was refreshed less than 10 seconds ago
@@ -338,6 +341,20 @@ first by pinning it. Never move or delete a published `v*` tag: projects pin the
 Each version starts with its **Upgrade steps**: what a project changes when it moves to that
 version ("none" when nothing). Do them for every version after yours, oldest first. The same
 notes open each version's GitHub Release.
+
+### Unreleased
+
+**Upgrade steps:** none for a project that merges `foundation.rest_framework(...)` into
+`REST_FRAMEWORK`. One that sets `DEFAULT_THROTTLE_RATES` itself adds a `"refresh"` rate;
+`manage.py check` reports it as `foundation.E013`.
+
+**What changed**
+
+- Refreshing and signing out have their own per-IP limit, `THROTTLE_REFRESH` (default
+  60/min). They counted against signing in's 10/min, so a household or office behind one
+  address, or a few reloads, could leave someone unable to sign in, and refreshes would fail
+  with 429.
+- New system check `foundation.E013`: a throttle scope the package uses has no rate.
 
 ### 0.7.0
 

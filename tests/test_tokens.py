@@ -443,3 +443,26 @@ def test_at_0018_17_sign_in_is_still_protected_as_before(me, settings, monkeypat
     assert [res.status_code for res in answers] == [200, 200, 429]
     assert COOKIE not in answers[-1].cookies
     assert not OutstandingToken.objects.filter(user=me).count() > 2
+
+
+# --- limits -----------------------------------------------------------------------------------
+
+
+def test_refreshing_has_its_own_limit_and_leaves_sign_in_attempts_alone(me, monkeypatch):
+    _rate(monkeypatch, auth="2/min", refresh="4/min")
+    device = sign_in()  # 1 of 2 sign-in attempts
+    # Many page loads and tabs from the same address...
+    assert [refresh(device).status_code for _ in range(4)] == [200] * 4
+    assert sign_out(device).status_code == 429  # shares refresh's limit, from the same IP
+    # ...use none of the sign-in attempts.
+    assert sign_in().cookies[COOKIE].value
+    res = APIClient().post(LOGIN, {"username": "me", "password": TEST_PASSWORD}, format="json")
+    assert res.status_code == 429
+
+
+def test_a_missing_rate_for_the_packages_limits_is_reported(settings):
+    assert "foundation.E013" not in _ids()
+    framework = settings.REST_FRAMEWORK
+    rates = {k: v for k, v in framework["DEFAULT_THROTTLE_RATES"].items() if k != "refresh"}
+    rest = {**framework, "DEFAULT_THROTTLE_RATES": rates}
+    assert "foundation.E013" in _ids(REST_FRAMEWORK=rest)
