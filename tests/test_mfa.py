@@ -349,13 +349,11 @@ def test_at_0016_13_with_2fa_my_password_alone_gives_no_tokens(mine):
 
 def test_at_0016_14_a_code_from_my_app_completes_sign_in(mine):
     secret, _ = set_up_app(mine)
-    res = second_step(mfa_token(), code=code(secret, step=1))
+    device = APIClient()
+    res = device.post(SECOND_STEP, {"mfa_token": mfa_token(), "code": code(secret, step=1)})
     assert res.status_code == 200
-    tokens = res.json()
-    assert works_on_the_api(tokens["access"])
-    refreshed = APIClient().post(
-        "/api/auth/token/refresh/", {"refresh": tokens["refresh"]}, format="json"
-    )
+    assert works_on_the_api(res.json()["access"])
+    refreshed = device.post("/api/auth/token/refresh/", HTTP_X_REQUESTED_WITH="fetch")
     assert refreshed.status_code == 200
     assert overview(mine)["totp"]["last_used_at"] is not None
 

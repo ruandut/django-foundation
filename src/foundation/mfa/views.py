@@ -11,6 +11,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 
+from foundation.security import tokens as cookie
 from foundation.security.body import fields
 from foundation.security.throttling import AuthThrottle, ExactLimit, with_defaults
 
@@ -175,4 +176,4 @@ class LoginView(SecondStepView):
                 tokens = services.finish_with_code(step, str(data.get("code", "")))
         except Refused as error:
             return refused(error)
-        return Response(tokens)
+        return cookie.respond(tokens, tokens["refresh"])
