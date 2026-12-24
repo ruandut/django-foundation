@@ -6,6 +6,7 @@ from django.core import checks
 SETTINGS = ["CAPTCHA_CHALLENGE_URL", "CAPTCHA_MIN_SECONDS", "CAPTCHA_MAX_NUMBER"]
 SECURITY = "django.middleware.security.SecurityMiddleware"
 WHITENOISE = "whitenoise.middleware.WhiteNoiseMiddleware"
+BLACKLIST = "rest_framework_simplejwt.token_blacklist"
 
 
 class SecurityConfig(AppConfig):
@@ -18,6 +19,21 @@ class SecurityConfig(AppConfig):
         checks.register(check_middleware, checks.Tags.security)
         checks.register(check_proxy, checks.Tags.security)
         checks.register(check_debug, checks.Tags.security)
+        checks.register(check_tokens, checks.Tags.security)
+
+        from django.apps import apps
+
+        if apps.is_installed(BLACKLIST):
+            from django.contrib.auth import get_user_model
+            from django.db.models.signals import pre_save
+
+            from .services import revoke_on_password_change
+
+            pre_save.connect(
+                revoke_on_password_change,
+                sender=get_user_model(),
+                dispatch_uid="foundation.security.revoke_on_password_change",
+            )
 
 
 def check_settings(app_configs, **kwargs):
@@ -99,3 +115,67 @@ def check_debug(app_configs, **kwargs):
             id="foundation.W008",
         )
     ]
+
+
+def check_tokens(app_configs, **kwargs):
+    """Refresh tokens are revocable only with the blacklist, rotation and our serializer; the
+    cookie they travel in needs tokens()'s settings."""
+    from django.apps import apps
+    from django.utils.module_loading import import_string
+    from rest_framework_simplejwt.settings import api_settings
+
+    errors = []
+    if not apps.is_installed(BLACKLIST):
+        errors.append(
+            checks.Error(
+                f"{BLACKLIST} isn't in INSTALLED_APPS, so refresh tokens can't be revoked: "
+                "signing out, rotation and password changes leave them working.",
+                hint=f'Add "{BLACKLIST}" to INSTALLED_APPS and run migrate.',
+                id="foundation.E009",
+            )
+        )
+    off = [
+        name
+        for name in ("ROTATE_REFRESH_TOKENS", "BLACKLIST_AFTER_ROTATION")
+        if not getattr(api_settings, name)
+    ]
+    if off:
+        errors.append(
+            checks.Error(
+                f"SIMPLE_JWT's {', '.join(off)} is off, so a refresh token works again after "
+                "it's used.",
+                hint="Start SIMPLE_JWT from foundation.settings.tokens(env, debug=DEBUG) and "
+                "don't turn them off.",
+                id="foundation.E010",
+            )
+        )
+    from .tokens import RefreshSerializer
+
+    serializer = api_settings.TOKEN_REFRESH_SERIALIZER
+    try:
+        serializer = import_string(serializer) if isinstance(serializer, str) else serializer
+        ours = isinstance(serializer, type) and issubclass(serializer, RefreshSerializer)
+    except ImportError:
+        ours = False
+    if not ours:
+        errors.append(
+            checks.Warning(
+                "SIMPLE_JWT's TOKEN_REFRESH_SERIALIZER isn't "
+                "foundation.security.tokens.RefreshSerializer, so a reused refresh token "
+                "doesn't end the account's sessions, and tabs refreshing at once can race.",
+                hint="Leave it as foundation.settings.tokens() sets it, or subclass "
+                "RefreshSerializer.",
+                id="foundation.W011",
+            )
+        )
+    if not hasattr(settings, "REFRESH_COOKIE"):
+        errors.append(
+            checks.Error(
+                "foundation.security needs REFRESH_COOKIE, TOKEN_REUSE_GRACE_SECONDS and "
+                "TOKEN_CSRF_HEADER, for the refresh token's cookie.",
+                hint="Add globals().update(foundation.settings.tokens(env, debug=DEBUG)) to "
+                "settings.py.",
+                id="foundation.E012",
+            )
+        )
+    return errors
