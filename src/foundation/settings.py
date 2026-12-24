@@ -19,8 +19,8 @@ SECURE_CSP["img-src"].append("https://tiles.example.com"). Environment variables
     HTTPS             secure cookies (the refresh token's too) and HSTS (with
                       includeSubDomains); on unless in debug, "false" for a site served over
                       plain http
-    THROTTLE_ANON, THROTTLE_USER, THROTTLE_AUTH, THROTTLE_CAPTCHA, THROTTLE_MFA   rates such
-                      as "10/min"
+    THROTTLE_ANON, THROTTLE_USER, THROTTLE_AUTH, THROTTLE_REFRESH, THROTTLE_CAPTCHA,
+    THROTTLE_MFA      rates such as "10/min"
     MFA_ENCRYPTION_KEY   Fernet key(s) for 2FA secrets, comma-separated; the first encrypts
     WEBAUTHN_RP_ID    the domain security keys are made for (default: the request's host)
     BACKUP_ROOT, PG_DUMP, PG_RESTORE, AWS_S3_BACKUP_BUCKET, AWS_S3_BACKUP_PREFIX,
@@ -187,7 +187,8 @@ def rest_framework(env, *, debug: bool = False, rates: dict | None = None) -> di
 
     Every endpoint is limited per account once signed in, and per IP on the public routes
     (DRF checks permissions first, so other anonymous requests are refused before counting).
-    Sign-in routes add the stricter "auth" limit (foundation.security.throttling.AuthThrottle).
+    Sign-in routes add the stricter "auth" limit (foundation.security.throttling.AuthThrottle);
+    refreshing and signing out their own "refresh" limit.
     `rates`: extra scopes, e.g. {"password": "10/min"}.
     """
     values = {
@@ -199,6 +200,8 @@ def rest_framework(env, *, debug: bool = False, rates: dict | None = None) -> di
             "anon": env("THROTTLE_ANON", default="120/min"),
             "user": env("THROTTLE_USER", default="1200/min"),
             "auth": env("THROTTLE_AUTH", default="10/min"),
+            # Per IP: refreshing and signing out (foundation.security.views.RefreshView).
+            "refresh": env("THROTTLE_REFRESH", default="60/min"),
             "captcha": env("THROTTLE_CAPTCHA", default="30/min"),
             # Per account: 2FA changes that check the password (foundation.mfa).
             "mfa": env("THROTTLE_MFA", default="10/min"),

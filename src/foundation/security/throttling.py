@@ -39,6 +39,14 @@ class AuthThrottle(IPRateThrottle):
     scope = "auth"
 
 
+class RefreshThrottle(IPRateThrottle):
+    """Refreshing and signing out. Looser than "auth": every open tab refreshes on load and
+    every 15 minutes, and a household or office shares one address. Guessing a refresh token is
+    hopeless anyway; this only bounds the work."""
+
+    scope = "refresh"
+
+
 class CaptchaThrottle(IPRateThrottle):
     """Challenge requests. Cheap to serve, but nobody needs many."""
 

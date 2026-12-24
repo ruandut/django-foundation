@@ -20,6 +20,7 @@ class SecurityConfig(AppConfig):
         checks.register(check_proxy, checks.Tags.security)
         checks.register(check_debug, checks.Tags.security)
         checks.register(check_tokens, checks.Tags.security)
+        checks.register(check_rates)
 
         from django.apps import apps
 
@@ -179,3 +180,26 @@ def check_tokens(app_configs, **kwargs):
             )
         )
     return errors
+
+
+def check_rates(app_configs, **kwargs):
+    """Every scope the package's throttles use needs a rate, or DRF fails the request."""
+    from rest_framework.settings import api_settings
+
+    missing = [
+        scope
+        for scope in ("auth", "refresh", "captcha")
+        if scope not in api_settings.DEFAULT_THROTTLE_RATES
+    ]
+    if not missing:
+        return []
+    return [
+        checks.Error(
+            f"REST_FRAMEWORK's DEFAULT_THROTTLE_RATES has no rate for {', '.join(missing)}, so "
+            "the routes limited by it fail.",
+            hint="Merge **foundation.settings.rest_framework(env, debug=DEBUG) into "
+            "REST_FRAMEWORK, and pass extra rates as rates={...} rather than replacing "
+            "DEFAULT_THROTTLE_RATES.",
+            id="foundation.E013",
+        )
+    ]
