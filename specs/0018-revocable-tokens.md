@@ -1,6 +1,6 @@
 # 0018 — Revocable sign-in tokens: the blacklist, and the refresh token in an HttpOnly cookie
 
-- **Status:** Approved (2026-12-24)
+- **Status:** Done (2026-12-24)
 - **Depends on:** 0016 (two-factor sign-in), 0017 (secure by default); SimpleJWT's
   `token_blacklist`
 - **Django apps:** `foundation.security`, `foundation.mfa`
@@ -238,4 +238,43 @@ This changes the architecture table's rule only in what it already allows (Simpl
 session auth for the API).
 
 ## Implementation notes
-_Filled in when Done: what was built, key files, deviations from the spec and why._
+Built as designed. Key files:
+
+- `src/foundation/settings.py`: `tokens()`.
+- `src/foundation/security/services.py`: rotating (`rotate`, the row locked with
+  `select_for_update`), signing out, `revoke_all`, the password-change receiver and the flush.
+  The only code that writes the blacklist's rows.
+- `src/foundation/security/tokens.py`: `RefreshSerializer`, `respond()` and clearing the
+  cookie, and the CSRF check (`X-Requested-With`, then `Origin` against the request's own
+  origin and `CSRF_TRUSTED_ORIGINS`, wildcards included as Django reads them).
+- `src/foundation/security/views.py`: `LoginView` answers through `respond()`; new
+  `RefreshView` and `LogoutView`. `foundation/mfa/views.py`'s `LoginView` uses `respond()`.
+- `src/foundation/security/apps.py`: E009, E010, W011, E012; the `pre_save` receiver,
+  connected only with the blacklist installed.
+- `src/foundation/security/tasks.py`: `flush-expired-tokens`, cron `17 3 * * *` (UTC), in
+  `TASKS` only with the blacklist installed.
+- Tests: `tests/test_tokens.py` (AT-0018-01..17); `test_security.py` and `test_mfa.py` now
+  refresh with the cookie.
+
+Deviations and additions:
+
+- **Only a token blacklisted by rotation counts as reused.** As written, any blacklisted
+  token sent after the grace would end every session. That would make a password change, a
+  sign-out or a reuse response end the *next* sign-in too: the other device, still holding its
+  revoked cookie, refreshes an hour later and signs out the session just started. So tokens
+  blacklisted by signing out, a password change or a reuse are also marked "revoked" in the
+  cache (Postgres) for the refresh lifetime, and sending one again is plain 401
+  `token_not_valid`. A mark lost to the cache's culling makes that token count as reused:
+  more sign-outs, never fewer. AT-0018-05, 07 and 09 cover it.
+- **A refresh refused as `token_rotated` leaves the cookie alone**; every other refusal clears
+  it. Clearing it would delete the new cookie the winning tab just got.
+- **A refresh token with no `OutstandingToken` row is refused** (`token_not_valid`): those
+  were issued before the upgrade, or flushed.
+- The tokens `LoginView` makes for someone who then owes a second factor are recorded as
+  outstanding but never sent; the daily flush removes them once expired.
+- A password hash Django upgrades on sign-in (a new hasher or iteration count) is a new hash,
+  so it ends the account's other sessions once, after a Django upgrade.
+
+Not tested: a real browser (the cookie's `SameSite`/`Path` handling and `navigator.locks`
+are the browser's; tests check the `Set-Cookie` header and send cookies by hand), and a real
+Hatchet server (the task runs through the SDK's `mock_run`, the cron is read from its config).

@@ -26,6 +26,7 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "rest_framework",
+    "rest_framework_simplejwt.token_blacklist",
     "django_altcha",
     "foundation.jobs",
     "foundation.security",
@@ -76,6 +77,7 @@ REST_FRAMEWORK = {
 }
 
 globals().update(foundation.security(env, debug=DEBUG, secret_key=SECRET_KEY))
+globals().update(foundation.tokens(env, debug=DEBUG))
 globals().update(foundation.backups(env, media_root=MEDIA_ROOT, name="tests"))
 # A fixed, invented Fernet key: tests only.
 os.environ.setdefault("MFA_ENCRYPTION_KEY", "dGVzdHMtb25seS10ZXN0cy1vbmx5LXRlc3RzLW9ubHk=")
