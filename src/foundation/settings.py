@@ -6,6 +6,7 @@
     env = environ.Env()
     ...
     globals().update(foundation.security(env, debug=DEBUG, secret_key=SECRET_KEY))
+    globals().update(foundation.tokens(env, debug=DEBUG))
     REST_FRAMEWORK = {..., **foundation.rest_framework(env, debug=DEBUG)}
     globals().update(foundation.backups(env, media_root=MEDIA_ROOT, name="my-app"))
 
@@ -15,8 +16,9 @@ SECURE_CSP["img-src"].append("https://tiles.example.com"). Environment variables
     ALTCHA_HMAC_KEY   signs captcha challenges (openssl rand -hex 32)
     CAPTCHA_ENABLED   "false" skips captcha checks (the widget still runs)
     NUM_PROXIES       proxies in front of Django that append to X-Forwarded-For (default 0)
-    HTTPS             secure cookies and HSTS (with includeSubDomains); on unless in debug,
-                      "false" for a site served over plain http
+    HTTPS             secure cookies (the refresh token's too) and HSTS (with
+                      includeSubDomains); on unless in debug, "false" for a site served over
+                      plain http
     THROTTLE_ANON, THROTTLE_USER, THROTTLE_AUTH, THROTTLE_CAPTCHA, THROTTLE_MFA   rates such
                       as "10/min"
     MFA_ENCRYPTION_KEY   Fernet key(s) for 2FA secrets, comma-separated; the first encrypts
@@ -27,6 +29,7 @@ SECURE_CSP["img-src"].append("https://tiles.example.com"). Environment variables
 
 import hashlib
 import hmac
+from datetime import timedelta
 from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
@@ -139,6 +142,46 @@ def security(
     return values
 
 
+def tokens(
+    env,
+    *,
+    debug: bool = False,
+    access: timedelta = timedelta(minutes=15),
+    refresh: timedelta = timedelta(days=14),
+) -> dict:
+    """SimpleJWT with revocable refresh tokens (foundation.security.tokens), and the cookie the
+    refresh token travels in. Needs rest_framework_simplejwt.token_blacklist in INSTALLED_APPS.
+
+    `debug`: as for security(); the cookie is https-only unless in debug, and HTTPS overrides.
+    `access`, `refresh`: the tokens' lifetimes. Merge a project's own SIMPLE_JWT keys over the
+    result: SIMPLE_JWT = {**SIMPLE_JWT, "SIGNING_KEY": ...}.
+    """
+    return {
+        "SIMPLE_JWT": {
+            "ACCESS_TOKEN_LIFETIME": access,
+            "REFRESH_TOKEN_LIFETIME": refresh,
+            # Each refresh hands out a new refresh token and blacklists the old one, so a
+            # stolen one shows itself the moment either copy is used again.
+            "ROTATE_REFRESH_TOKENS": True,
+            "BLACKLIST_AFTER_ROTATION": True,
+            "TOKEN_REFRESH_SERIALIZER": "foundation.security.tokens.RefreshSerializer",
+        },
+        # The refresh token lives only in this cookie, out of JavaScript's reach. Only the
+        # routes under `path` receive it: mount the refresh and sign-out views there.
+        "REFRESH_COOKIE": {
+            "name": "refresh_token",
+            "path": "/api/auth/token/",
+            "secure": env.bool("HTTPS", default=not debug),
+            "samesite": "Strict",
+        },
+        # A token rotated less than this many seconds ago was most likely raced by another tab:
+        # refused as "token_rotated", without signing anyone out. Older, it was stolen.
+        "TOKEN_REUSE_GRACE_SECONDS": 10,
+        # Refresh and sign-out need this header: another site can't send one without CORS.
+        "TOKEN_CSRF_HEADER": "X-Requested-With",
+    }
+
+
 def rest_framework(env, *, debug: bool = False, rates: dict | None = None) -> dict:
     """Throttling and rendering keys to merge into REST_FRAMEWORK.
 
@@ -172,26 +215,32 @@ def rest_framework(env, *, debug: bool = False, rates: dict | None = None) -> di
     return values
 
 
-def mfa(env, *, issuer: str) -> dict:
-    """Two-factor sign-in settings (foundation.mfa, on allauth.mfa). `issuer` is the name people
-    see in their authenticator app and when their browser asks for a security key."""
-    keys = [k.strip() for k in env("MFA_ENCRYPTION_KEY", default="").split(",") if k.strip()]
-    if not keys:
-        raise ImproperlyConfigured(
-            "Set MFA_ENCRYPTION_KEY: python -c 'from cryptography.fernet import Fernet; "
-            "print(Fernet.generate_key().decode())'"
-        )
+def encryption_keys(env, name: str) -> list[str]:
+    """The Fernet keys in the variable `name`, comma-separated, for foundation.crypto. Give each
+    kind of secret its own variable, so rotating one leaves the others alone."""
     from cryptography.fernet import Fernet
 
+    keys = [k.strip() for k in env(name, default="").split(",") if k.strip()]
+    if not keys:
+        raise ImproperlyConfigured(
+            f"Set {name}: python -c 'from cryptography.fernet import Fernet; "
+            "print(Fernet.generate_key().decode())'"
+        )
     for key in keys:
         try:
             Fernet(key)
         except ValueError as error:
-            raise ImproperlyConfigured("MFA_ENCRYPTION_KEY isn't a Fernet key.") from error
+            raise ImproperlyConfigured(f"{name} isn't a Fernet key.") from error
+    return keys
+
+
+def mfa(env, *, issuer: str) -> dict:
+    """Two-factor sign-in settings (foundation.mfa, on allauth.mfa). `issuer` is the name people
+    see in their authenticator app and when their browser asks for a security key."""
     return {
         # TOTP keys and recovery-code seeds are encrypted with these (foundation.mfa.crypto).
         # Put a new key first to rotate; keep the old ones after it until nothing uses them.
-        "MFA_ENCRYPTION_KEYS": keys,
+        "MFA_ENCRYPTION_KEYS": encryption_keys(env, "MFA_ENCRYPTION_KEY"),
         "MFA_ADAPTER": "foundation.mfa.adapter.MFAAdapter",
         "MFA_SUPPORTED_TYPES": ["totp", "recovery_codes", "webauthn"],
         "MFA_TOTP_ISSUER": issuer,

@@ -51,7 +51,7 @@ rules that aren't obvious from the code.
 - Settings have no fallback for secrets in production. A missing key fails loudly, except where
   the README documents a derivation (the captcha's key from `SECRET_KEY`).
 - Secrets stored in the database (TOTP keys, recovery-code seeds) are encrypted
-  (`foundation.mfa.crypto`). Nothing secret is logged or returned twice.
+  with `foundation.crypto`, each kind under its own key. Nothing secret is logged or returned twice.
 - Before any commit, read the staged diff for secrets.
 
 ## Code layout

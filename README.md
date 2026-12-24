@@ -7,7 +7,7 @@ Postgres, with no Redis.
 
 | App | What it gives you |
 |---|---|
-| `foundation.security` | An [ALTCHA](https://altcha.org) proof-of-work captcha on sign-in routes and the Django admin's login; rate limits per account and per IP; a Content Security Policy, Permissions-Policy and the other security headers; a Postgres cache table for all of it |
+| `foundation.security` | An [ALTCHA](https://altcha.org) proof-of-work captcha on sign-in routes and the Django admin's login; rate limits per account and per IP; revocable sign-in tokens, the refresh token in an HttpOnly cookie, with sign-out; a Content Security Policy, Permissions-Policy and the other security headers; a Postgres cache table for all of it |
 | `foundation.mfa` | Two-factor sign-in on [allauth.mfa](https://docs.allauth.org/en/latest/mfa/): each person adds an authenticator app, security keys or passkeys, and gets recovery codes; signing in (the API and the Django admin) then asks for one. Secrets encrypted at rest |
 | `foundation.jobs` | One Hatchet client per process, task discovery (`TASKS = [...]` in each app's `tasks.py`) and `manage.py hatchet_worker` |
 | `foundation.backups` | Scheduled `pg_dump` backups run by Hatchet, kept in a folder or Amazon S3 with retention; rolling the database back to one from Django admin, with the app in maintenance mode meanwhile |
@@ -15,7 +15,7 @@ Postgres, with no Redis.
 ## Installing
 
 ```bash
-uv add "django-foundation @ https://github.com/ruandut/django-foundation/archive/refs/tags/v0.4.2.tar.gz"
+uv add "django-foundation @ https://github.com/ruandut/django-foundation/archive/refs/tags/v0.6.0.tar.gz"
 ```
 
 Releases are listed on the repository's Releases page. A release tarball needs no `git` in the
@@ -40,6 +40,7 @@ DEBUG = env.bool("DEBUG", default=False)  # off unless asked: debug loosens secu
 INSTALLED_APPS = [
     ...,
     "rest_framework",
+    "rest_framework_simplejwt.token_blacklist",
     "django_altcha",
     "foundation.jobs",
     "foundation.security",
@@ -70,6 +71,9 @@ REST_FRAMEWORK = {
 # secret_key: derive the captcha's key from it when ALTCHA_HMAC_KEY isn't set. Leave it out to
 # make ALTCHA_HMAC_KEY required.
 globals().update(foundation.security(env, debug=DEBUG, secret_key=SECRET_KEY))
+# SIMPLE_JWT and the refresh token's cookie. Add SimpleJWT keys of your own by merging:
+# SIMPLE_JWT = {**SIMPLE_JWT, "SIGNING_KEY": ...}
+globals().update(foundation.tokens(env, debug=DEBUG))
 globals().update(foundation.backups(env, media_root=MEDIA_ROOT, name="my-app"))
 globals().update(foundation.mfa(env, issuer="My App"))  # shown in authenticator apps
 HATCHET_WORKER_NAME = "my-app-worker"
@@ -83,7 +87,7 @@ are listed at the top of [`foundation/settings.py`](src/foundation/settings.py).
 
 ```python
 from foundation.security.login import protect_admin_login
-from foundation.security.views import LoginView
+from foundation.security.views import LoginView, LogoutView, RefreshView
 
 protect_admin_login()  # the captcha on the Django admin's login
 
@@ -91,6 +95,8 @@ urlpatterns = [
     path("admin/", admin.site.urls),
     path("api/auth/", include("foundation.security.urls")),  # GET captcha/
     path("api/auth/token/", LoginView.as_view()),  # SimpleJWT behind the captcha (and 2FA)
+    path("api/auth/token/refresh/", RefreshView.as_view()),  # under REFRESH_COOKIE's path
+    path("api/auth/token/logout/", LogoutView.as_view()),
     path("api/auth/mfa/", include("foundation.mfa.urls")),  # two-factor sign-in
     ...,
 ]
@@ -99,6 +105,18 @@ urlpatterns = [
 Other views worth protecting take the `CaptchaProtected` mixin
 (`foundation.security.views`), or call `foundation.security.captcha.verify(request)` and list
 `with_defaults(AuthThrottle)` as their throttles.
+
+DRF's throttles read their count and then write it, so requests sent together can all pass.
+The package's own limits lock the count in Postgres first. For a limit of your own that has
+to hold exactly, mix `ExactLimit` in before the DRF throttle:
+
+```python
+from foundation.security.throttling import ExactLimit
+
+
+class ResetThrottle(ExactLimit, UserRateThrottle):
+    scope = "reset"
+```
 
 ### Security headers
 
@@ -132,6 +150,46 @@ and without it Django sees every request as http and sends no HSTS.
 | `foundation.W006` | `SECURITY_MIDDLEWARE` sits below WhiteNoise, so static files miss the headers |
 | `foundation.W007` | HTTPS is on with no trusted proxy header; silence it if Django serves TLS itself |
 | `foundation.W008` | Debug is on but cookies are https-only: `debug=DEBUG` probably wasn't passed |
+| `foundation.E009` | `rest_framework_simplejwt.token_blacklist` isn't installed, so tokens can't be revoked |
+| `foundation.E010` | `SIMPLE_JWT`'s `ROTATE_REFRESH_TOKENS` or `BLACKLIST_AFTER_ROTATION` is off |
+| `foundation.W011` | `TOKEN_REFRESH_SERIALIZER` isn't `foundation.security.tokens.RefreshSerializer` (or a subclass), so reuse isn't caught |
+| `foundation.E012` | `foundation.tokens(...)`'s settings (`REFRESH_COOKIE`, ...) aren't applied |
+
+### Sign-in tokens
+
+`foundation.tokens(env, debug=DEBUG)` sets up SimpleJWT: access tokens for 15 minutes, refresh
+tokens for 14 days (`access=` and `refresh=` change them), each refresh rotating the refresh
+token and blacklisting the old one. Every answer that hands out tokens (`LoginView`, 2FA's
+`login/`, refresh) carries `{"access"}` only; the refresh token goes in an HttpOnly,
+`SameSite=Strict` cookie named `refresh_token`, sent only to `REFRESH_COOKIE["path"]`
+(`/api/auth/token/`; change it if the token routes live elsewhere). It's `Secure` exactly when
+the session cookie is (`HTTPS`, else on unless in debug).
+
+| Route | Does |
+|---|---|
+| `POST token/refresh/` | reads the cookie (never the body): `{access}` and a new cookie; 401 otherwise |
+| `POST token/logout/` | blacklists the cookie's token and clears the cookie; always 204 |
+
+Both need an `X-Requested-With` header (`TOKEN_CSRF_HEADER`), and an `Origin`, when sent, of
+the site itself or one of `CSRF_TRUSTED_ORIGINS`; otherwise 403. Neither looks at a bearer
+token. A refresh's 401 has a `code`:
+
+- `token_rotated`: the token was refreshed less than 10 seconds ago
+  (`TOKEN_REUSE_GRACE_SECONDS`), most likely by another tab. The browser already holds the new
+  cookie: retry once.
+- `token_reused`: it was refreshed longer ago, so a copy is being used. Every session of the
+  account ends; everyone signs in again.
+- `token_not_valid`, `no_active_account`: sign in again. The cookie is cleared.
+
+A new password hash (the admin, `changepassword`, `set_unusable_password`, a reset page)
+blacklists every refresh token of the account. Access tokens already issued live out their 15
+minutes: they aren't checked against the blacklist. `CHECK_REVOKE_TOKEN` isn't needed. The
+Hatchet task `flush-expired-tokens` deletes expired tokens' rows daily at 03:17 UTC.
+
+The frontend keeps the access token in memory only, and on load refreshes once to get one. It
+sends every refresh and sign-out with `credentials: "same-origin"` (or `"include"` from another
+origin) and `X-Requested-With`, retries once on `token_rotated`, and where `navigator.locks`
+exists (not over plain http) refreshes under a lock shared by its tabs.
 
 ### The frontend
 
@@ -171,11 +229,29 @@ Signing in: for someone with 2FA, `POST /api/auth/token/` answers
 instead of tokens. Ask for a code (app or recovery), or for a key via
 `POST api/auth/mfa/login/key-options/ {mfa_token}` and `navigator.credentials.get`; then
 `POST api/auth/mfa/login/` with `{mfa_token, code}` or `{mfa_token, credential}` for
-`{access, refresh}`. The token lasts 5 minutes and works once; 5 wrong tries lock that
-account's second step for 15 minutes (403 `{"code": "locked"}`; `"expired"` means start again
+`{access}` and the refresh cookie (see "Sign-in tokens"). The token lasts 5 minutes, works once and dies if the password
+changes; 5 wrong tries lock that account's second step for 15 minutes (403 `{"code": "locked"}`; `"expired"` means start again
 with the password). The Django admin's login gets an "Authentication code" field for app or
 recovery codes. A superuser turns off someone's 2FA by deleting their rows under MFA →
 Authenticators in admin.
+
+### Encrypting stored secrets
+
+For secrets a project keeps in its own tables, such as another service's tokens, with a key of
+their own (made like `MFA_ENCRYPTION_KEY`, and rotated the same way):
+
+```python
+# settings.py: refuses to start when the variable is missing or isn't a Fernet key
+CREDENTIALS_ENCRYPTION_KEYS = foundation.encryption_keys(env, "CREDENTIALS_ENCRYPTION_KEY")
+
+# where the secret is stored and read
+from foundation import crypto
+
+stored = crypto.encrypt(token, settings.CREDENTIALS_ENCRYPTION_KEYS)
+token = crypto.decrypt(stored, settings.CREDENTIALS_ENCRYPTION_KEYS)
+```
+
+`decrypt` raises `cryptography.fernet.InvalidToken` when none of the keys fits.
 
 ### Backups in production
 
@@ -262,6 +338,70 @@ first by pinning it. Never move or delete a published `v*` tag: projects pin the
 Each version starts with its **Upgrade steps**: what a project changes when it moves to that
 version ("none" when nothing). Do them for every version after yours, oldest first. The same
 notes open each version's GitHub Release.
+
+### Unreleased
+
+Revocable sign-in tokens ([spec 0018](specs/0018-revocable-tokens.md)). Breaking: answers that
+hand out tokens no longer carry `refresh`.
+
+**Upgrade steps**
+
+- [ ] Add `"rest_framework_simplejwt.token_blacklist"` to `INSTALLED_APPS`.
+- [ ] In `settings.py`, after `foundation.security(...)`:
+  `globals().update(foundation.tokens(env, debug=DEBUG))`. Then merge any `SIMPLE_JWT` keys of
+  your own over it (`SIMPLE_JWT = {**SIMPLE_JWT, ...}`) instead of setting `SIMPLE_JWT` whole;
+  drop `ROTATE_REFRESH_TOKENS`, lifetimes (pass `access=`/`refresh=` instead) and
+  `CHECK_REVOKE_TOKEN`, which puts a fingerprint of the password hash in every token.
+- [ ] In `urls.py`, point `token/refresh/` at `foundation.security.views.RefreshView` and add
+  `path("api/auth/token/logout/", LogoutView.as_view())`, both under `REFRESH_COOKIE["path"]`
+  (`/api/auth/token/`).
+- [ ] Run `manage.py migrate` (SimpleJWT's two tables), then `manage.py check`.
+- [ ] Frontend: read `access` only; keep it in memory and delete any token kept in
+  `localStorage`. On load, refresh once to get an access token. Refresh and sign out with the
+  cookie (`credentials`), an `X-Requested-With` header and no body; retry once on
+  `token_rotated`; call `token/logout/` to sign out. See "Sign-in tokens".
+- [ ] If the frontend is served from another origin, list it in `CSRF_TRUSTED_ORIGINS`.
+- [ ] Restart the Hatchet worker, so it runs `flush-expired-tokens`.
+- [ ] Expect everyone to sign in again once: refresh tokens issued before the upgrade were never
+  recorded, and aren't in a cookie.
+
+**What changed**
+
+- Rotated refresh tokens are blacklisted. A rotated token sent again within 10 seconds is
+  refused as `token_rotated`; later, as `token_reused`, and every session of the account ends.
+- New sign-out endpoint, `LogoutView`. Changing a password ends every session.
+- The refresh token lives in an HttpOnly cookie, out of JavaScript's reach, read only by
+  `RefreshView` and `LogoutView`, which check `X-Requested-With` and `Origin`.
+- New `foundation.tokens(...)`, a daily Hatchet task `flush-expired-tokens`, and system checks
+  `foundation.E009`, `E010`, `W011` and `E012`.
+
+### 0.6.0
+
+**Upgrade steps:** none.
+
+**What changed**
+
+- New `foundation.crypto` and `foundation.encryption_keys(env, name)`, to encrypt a project's own
+  stored secrets under their own key. Two-factor sign-in uses them too; its key and the secrets
+  already stored stay as they are.
+
+### 0.5.0
+
+**Upgrade steps:** none. Someone between the password and the second factor during the deploy
+starts again with their password. A project with its own lock around a throttle can drop it for
+`foundation.security.throttling.ExactLimit`.
+
+**What changed**
+
+- Changing a password ends any sign-in waiting for its second factor: the token from the
+  password step is refused as `"expired"`. Before, someone who had passed that step with the old
+  password could still finish, given a valid second factor.
+- The per-IP limits on the sign-in and captcha routes (`AuthThrottle`, `CaptchaThrottle`, and
+  anything built on `IPRateThrottle`), and the per-account one on 2FA changes, hold when
+  requests are sent together.
+- New `foundation.security.throttling.ExactLimit`, which does the same for a project's throttles.
+- A JSON body that isn't an object, such as `[]`, gets a 400 from the captcha check and the
+  second step of signing in instead of a 500, and so does an `mfa_token` that isn't a string.
 
 ### 0.4.2
 
