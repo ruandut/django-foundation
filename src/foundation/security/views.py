@@ -80,8 +80,8 @@ class RefreshView(CookieView, TokenViewBase):
         serializer = self.get_serializer(data={"refresh": raw})
         try:
             serializer.is_valid(raise_exception=True)
-        except TokenError as error:
-            return refused(services.INVALID, str(error))
+        except TokenError:
+            return refused(services.INVALID, services.MESSAGES[services.INVALID])
         except exceptions.AuthenticationFailed as error:
             code = error.get_codes()
             return refused(code if isinstance(code, str) else services.INVALID, error.detail)
