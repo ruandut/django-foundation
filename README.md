@@ -15,7 +15,7 @@ Postgres, with no Redis.
 ## Installing
 
 ```bash
-uv add "django-foundation @ https://github.com/ruandut/django-foundation/archive/refs/tags/v0.6.0.tar.gz"
+uv add "django-foundation @ https://github.com/ruandut/django-foundation/archive/refs/tags/v0.7.0.tar.gz"
 ```
 
 Releases are listed on the repository's Releases page. A release tarball needs no `git` in the
@@ -339,7 +339,7 @@ Each version starts with its **Upgrade steps**: what a project changes when it m
 version ("none" when nothing). Do them for every version after yours, oldest first. The same
 notes open each version's GitHub Release.
 
-### Unreleased
+### 0.7.0
 
 Revocable sign-in tokens ([spec 0018](specs/0018-revocable-tokens.md)). Breaking: answers that
 hand out tokens no longer carry `refresh`.
