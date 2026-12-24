@@ -100,7 +100,8 @@ def test_challenge_only_answers_get(db):
 def test_login_with_a_solved_captcha(user, later):
     res = login(solve())
     assert res.status_code == 200, res.json()
-    assert {"access", "refresh"} <= res.json().keys()
+    assert set(res.json()) == {"access"}
+    assert res.cookies["refresh_token"].value
 
 
 def test_login_needs_the_captcha(user, later):
@@ -299,11 +300,8 @@ def test_signed_in_requests_are_limited_per_account(api, monkeypatch):
 def test_anonymous_requests_are_limited_per_ip(db, monkeypatch):
     _rate(monkeypatch, anon="2/min")
     # Public routes only: DRF checks permissions first, so a protected one 401s before this.
-    refresh = {"refresh": "not-a-token"}
-    codes = [
-        APIClient().post("/api/auth/token/refresh/", refresh, format="json").status_code
-        for _ in range(3)
-    ]
+    csrf = {"HTTP_X_REQUESTED_WITH": "fetch"}
+    codes = [APIClient().post("/api/auth/token/refresh/", **csrf).status_code for _ in range(3)]
     assert codes == [401, 401, 429]
     # The healthcheck is never limited, or Docker would restart a healthy app.
     assert all(APIClient().get("/api/health/").status_code == 200 for _ in range(5))
