@@ -34,3 +34,4 @@ with it and keep those numbers. New specs continue from 0016.
 | 0015 | Where backups go: a folder or Amazon S3 | Done (tests only) |
 | [0016](0016-two-factor-sign-in.md) | Two-factor sign-in: authenticator app, security keys, recovery codes | Done |
 | [0017](0017-secure-by-default.md) | Secure by default: every security header on unless in debug | Done |
+| [0018](0018-revocable-tokens.md) | Revocable sign-in tokens: the blacklist, and the refresh token in an HttpOnly cookie | Approved |
